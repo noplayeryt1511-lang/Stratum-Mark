@@ -285,15 +285,24 @@ static int run_generate(const args_t & a, llama_model * model, llama_context * c
     return 0;
 }
 
-// mean negative log-likelihood of "tokens" given "prompt_tokens"
+// Mean negative log-likelihood of a continuation under this (oracle) model.
+// Records either carry "prompt" + "text" (tokenized here with the oracle's own vocabulary and chat
+// template, so outputs of models with other tokenizers are comparable), or "prompt_tokens" + "tokens".
 static int run_ppl(const args_t & a, llama_model * model, llama_context * ctx, std::ostream & out) {
     const llama_vocab * vocab = llama_model_get_vocab(model);
     const int n_vocab = llama_vocab_n_tokens(vocab);
     llama_batch_ext * batch = llama_batch_ext_init(ctx);
     auto recs = read_jsonl_or_lines(a.ppl);
     for (auto & rec : recs) {
-        std::vector<llama_token> pt = rec.at("prompt_tokens").get<std::vector<llama_token>>();
-        std::vector<llama_token> ct = rec.at("tokens").get<std::vector<llama_token>>();
+        std::vector<llama_token> pt, ct;
+        if (rec.contains("text")) {
+            const std::string user = rec.at("prompt").get<std::string>();
+            pt = tokenize(vocab, a.chat ? apply_chat(model, user) : user, true, true);
+            ct = tokenize(vocab, rec.at("text").get<std::string>(), false, false);
+        } else {
+            pt = rec.at("prompt_tokens").get<std::vector<llama_token>>();
+            ct = rec.at("tokens").get<std::vector<llama_token>>();
+        }
         json o;
         o["id"] = rec.value("id", "");
         if (ct.empty() || pt.empty() || (int) (pt.size() + ct.size()) > a.n_ctx) {

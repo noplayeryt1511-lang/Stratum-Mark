@@ -1,0 +1,13 @@
+{
+  "scheme": "kgw",
+  "version": 1,
+  "key_id": "bench-public-v1",
+  "secret": "9a974fcae1f4df515b7ae28c7d244961fa0032d89cb32fb64f894877aca651a2",
+  "params": {
+    "gamma": 0.25,
+    "delta": 2.0,
+    "h": 1
+  },
+  "created": "2026-12-11T00:00:00+00:00",
+  "_note": "PUBLIC benchmark key. Do not use in production."
+}
