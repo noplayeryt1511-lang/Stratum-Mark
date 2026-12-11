@@ -25,6 +25,7 @@ using json = nlohmann::json;
 
 struct args_t {
     std::string model, key_file, prompts, out, ppl;
+    std::string out_wm, out_plain;   // --interleave: per prompt both conditions, alternating order
     int   n_predict   = 256;
     int   n_ctx       = 4096;
     int   n_threads   = 0;
@@ -34,6 +35,7 @@ struct args_t {
     int   top_k       = 40;
     float top_p       = 0.95f;
     bool  watermark   = true;
+    bool  interleave  = false;
     bool  chat        = true;
     bool  ignore_eos  = false;
     float skip_margin = 15.0f;
@@ -47,7 +49,9 @@ static void usage() {
         "usage: sm-generate -m model.gguf [--key-file k.json] (--prompts p.jsonl | --ppl gen.jsonl)\n"
         "       [-n N] [--seed S] [--temp T] [--top-k K] [--top-p P] [--no-watermark] [--raw]\n"
         "       [--ignore-eos] [--gamma G] [--delta D] [--h H] [--skip-margin M] [-t threads]\n"
-        "       [-ngl layers] [-c n_ctx] [--out file.jsonl]\n");
+        "       [-ngl layers] [-c n_ctx] [--out file.jsonl]\n"
+        "       [--interleave wm.jsonl plain.jsonl]  both conditions per prompt, alternating order\n"
+        "                                            (keeps thermal drift out of the overhead comparison)\n");
 }
 
 static bool parse(int argc, char ** argv, args_t & a) {
@@ -71,6 +75,7 @@ static bool parse(int argc, char ** argv, args_t & a) {
         else if (s == "--top-k") a.top_k = std::atoi(next());
         else if (s == "--top-p") a.top_p = std::strtof(next(), nullptr);
         else if (s == "--no-watermark") a.watermark = false;
+        else if (s == "--interleave") { a.interleave = true; a.out_wm = next(); a.out_plain = next(); }
         else if (s == "--raw") a.chat = false;
         else if (s == "--ignore-eos") a.ignore_eos = true;
         else if (s == "--skip-margin") a.skip_margin = std::strtof(next(), nullptr);
@@ -79,6 +84,7 @@ static bool parse(int argc, char ** argv, args_t & a) {
         else if (s == "--h") a.h = std::atoi(next());
         else { usage(); return false; }
     }
+    if (a.interleave && a.key_file.empty()) { usage(); return false; }
     return !a.model.empty() && (!a.prompts.empty() || !a.ppl.empty());
 }
 
@@ -174,7 +180,7 @@ static void batch_fill(llama_batch_ext * b, const llama_token * toks, int n, lla
     if (!all_logits) llama_batch_ext_set_output_logits(b, n - 1, true);
 }
 
-static llama_sampler * make_chain(const args_t & a, const key_t_ & key, const llama_vocab * vocab, uint32_t seed) {
+static llama_sampler * make_chain(const args_t & a, bool watermark, const key_t_ & key, const llama_vocab * vocab, uint32_t seed) {
     auto cp = llama_sampler_chain_default_params();
     cp.no_perf = false;
     llama_sampler * chain = llama_sampler_chain_init(cp);
@@ -185,7 +191,7 @@ static llama_sampler * make_chain(const args_t & a, const key_t_ & key, const ll
         }
         llama_sampler_chain_add(chain, llama_sampler_init_logit_bias(llama_vocab_n_tokens(vocab), (int32_t) bias.size(), bias.data()));
     }
-    if (a.watermark) {
+    if (watermark) {
         stratum_mark_sampler_params p = stratum_mark_sampler_default_params();
         p.kgw = key.params;
         p.skip_margin = a.skip_margin;
@@ -212,11 +218,19 @@ static int run_generate(const args_t & a, llama_model * model, llama_context * c
     const llama_vocab * vocab = llama_model_get_vocab(model);
     key_t_ key;
     if (!a.key_file.empty()) key = load_key(a.key_file);
-    else if (a.watermark) throw std::runtime_error("--key-file required unless --no-watermark");
+    else if (a.watermark || a.interleave) throw std::runtime_error("--key-file required unless --no-watermark");
     if (a.gamma > 0) key.params.gamma = a.gamma;
     if (a.delta >= 0) key.params.delta = a.delta;
     if (a.h > 0) key.params.h = (uint32_t) a.h;
 
+    std::ofstream f_wm, f_plain;
+    std::ostream * out_wm = &out, * out_plain = &out;
+    if (a.interleave) {
+        f_wm.open(a.out_wm);
+        f_plain.open(a.out_plain);
+        out_wm = &f_wm;
+        out_plain = &f_plain;
+    }
     llama_batch_ext * batch = llama_batch_ext_init(ctx);
     auto prompts = read_jsonl_or_lines(a.prompts);
     int idx = 0;
@@ -228,57 +242,67 @@ static int run_generate(const args_t & a, llama_model * model, llama_context * c
             std::fprintf(stderr, "skipping prompt %d: too long\n", idx);
             continue;
         }
-        llama_memory_clear(llama_get_memory(ctx), true);
-        const uint32_t seed = a.seed + (uint32_t) idx * 7919u;
-        llama_sampler * chain = make_chain(a, key, vocab, seed);
-        for (auto t : ptoks) llama_sampler_accept(chain, t);   // prompt context for the watermark
+        auto run_one = [&](bool wm, std::ostream & dst, int order) {
+            llama_memory_clear(llama_get_memory(ctx), true);
+            const uint32_t seed = a.seed + (uint32_t) idx * 7919u;
+            llama_sampler * chain = make_chain(a, wm, key, vocab, seed);
+            for (auto t : ptoks) llama_sampler_accept(chain, t);   // prompt context for the watermark
 
-        const double t0 = now_ms();
-        batch_fill(batch, ptoks.data(), (int) ptoks.size(), 0, false);
-        if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch)) throw std::runtime_error("decode failed");
-        const double t_prompt = now_ms() - t0;
-        llama_pos pos = (llama_pos) ptoks.size();
-        std::vector<llama_token> gen;
-        const double t1 = now_ms();
-        llama_perf_sampler_reset(chain);
-        bool eog = false;
-        for (int i = 0; i < a.n_predict; i++) {
-            llama_token t = llama_sampler_sample(chain, ctx, -1);  // also calls accept
-            if (llama_vocab_is_eog(vocab, t)) { eog = true; break; }
-            gen.push_back(t);
-            batch_fill(batch, &t, 1, pos++, false);
+            const double t0 = now_ms();
+            batch_fill(batch, ptoks.data(), (int) ptoks.size(), 0, false);
             if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch)) throw std::runtime_error("decode failed");
-        }
-        const double t_gen = now_ms() - t1;
-        const auto perf = llama_perf_sampler(chain);
-
-        json o;
-        o["id"] = rec.value("id", std::to_string(idx));
-        o["prompt"] = user;
-        o["prompt_tokens"] = ptoks;
-        o["tokens"] = gen;
-        o["text"] = detok(vocab, gen);
-        o["n_gen"] = gen.size();
-        o["eog"] = eog;
-        o["watermark"] = a.watermark;
-        o["key_id"] = a.watermark ? key.key_id : "";
-        o["params"] = {{"gamma", key.params.gamma}, {"delta", key.params.delta}, {"h", key.params.h},
-                       {"temp", a.temp}, {"top_k", a.top_k}, {"top_p", a.top_p}, {"seed", seed},
-                       {"skip_margin", a.skip_margin}};
-        o["timing"] = {{"prompt_ms", t_prompt}, {"gen_ms", t_gen},
-                       {"tok_s", gen.empty() ? 0.0 : 1000.0 * gen.size() / t_gen},
-                       {"sample_ms", perf.t_sample_ms}, {"n_sample", perf.n_sample}};
-        if (a.watermark) {
-            stratum_mark_sampler_stats st;
-            if (stratum_mark_sampler_get_stats(stratum_mark_sampler_find(chain), &st)) {
-                o["sampler"] = {{"n_apply", st.n_apply}, {"n_biased", st.n_biased},
-                                {"n_no_context", st.n_no_context}, {"n_evaluated", st.n_evaluated},
-                                {"n_candidates", st.n_candidates}};
+            const double t_prompt = now_ms() - t0;
+            llama_pos pos = (llama_pos) ptoks.size();
+            std::vector<llama_token> gen;
+            const double t1 = now_ms();
+            llama_perf_sampler_reset(chain);
+            bool eog = false;
+            for (int i = 0; i < a.n_predict; i++) {
+                llama_token t = llama_sampler_sample(chain, ctx, -1);  // also calls accept
+                if (llama_vocab_is_eog(vocab, t)) { eog = true; break; }
+                gen.push_back(t);
+                batch_fill(batch, &t, 1, pos++, false);
+                if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch)) throw std::runtime_error("decode failed");
             }
+            const double t_gen = now_ms() - t1;
+            const auto perf = llama_perf_sampler(chain);
+
+            json o;
+            o["id"] = rec.value("id", std::to_string(idx));
+            o["prompt"] = user;
+            o["prompt_tokens"] = ptoks;
+            o["tokens"] = gen;
+            o["text"] = detok(vocab, gen);
+            o["n_gen"] = gen.size();
+            o["eog"] = eog;
+            o["watermark"] = wm;
+            o["key_id"] = wm ? key.key_id : "";
+            o["params"] = {{"gamma", key.params.gamma}, {"delta", key.params.delta}, {"h", key.params.h},
+                           {"temp", a.temp}, {"top_k", a.top_k}, {"top_p", a.top_p}, {"seed", seed},
+                           {"skip_margin", a.skip_margin}};
+            o["timing"] = {{"prompt_ms", t_prompt}, {"gen_ms", t_gen},
+                           {"tok_s", gen.empty() ? 0.0 : 1000.0 * gen.size() / t_gen},
+                           {"sample_ms", perf.t_sample_ms}, {"n_sample", perf.n_sample}};
+            if (wm) {
+                stratum_mark_sampler_stats st;
+                if (stratum_mark_sampler_get_stats(stratum_mark_sampler_find(chain), &st)) {
+                    o["sampler"] = {{"n_apply", st.n_apply}, {"n_biased", st.n_biased},
+                                    {"n_no_context", st.n_no_context}, {"n_evaluated", st.n_evaluated},
+                                    {"n_candidates", st.n_candidates}};
+                }
+            }
+            o["order"] = order;
+            dst << o.dump() << "\n";
+            dst.flush();
+            llama_sampler_free(chain);
+        };
+        if (a.interleave) {
+            const bool wm_first = (idx % 2) == 1;
+            run_one(wm_first, wm_first ? *out_wm : *out_plain, 0);
+            run_one(!wm_first, wm_first ? *out_plain : *out_wm, 1);
+        } else {
+            run_one(a.watermark, out, 0);
         }
-        out << o.dump() << "\n";
-        out.flush();
-        llama_sampler_free(chain);
         idx++;
     }
     llama_batch_ext_free(batch);
@@ -345,6 +369,7 @@ int main(int argc, char ** argv) {
     args_t a;
     if (!parse(argc, argv, a)) { usage(); return 2; }
     llama_log_set(quiet_log, nullptr);
+    ggml_backend_load_all();   // no-op for static backends; needed with GGML_BACKEND_DL (Android builds)
     llama_backend_init();
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = a.n_gpu_layers;

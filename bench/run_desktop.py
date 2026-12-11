@@ -62,6 +62,7 @@ def main() -> int:
     ap.add_argument("--key-file", default=str(HERE / "keys" / "bench_key.json"))
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--no-ppl", action="store_true")
+    ap.add_argument("--ppl-only", action="store_true", help="only oracle perplexity for existing results (e.g. phones)")
     ap.add_argument("--out", default=str(HERE / "results" / "raw"))
     a = ap.parse_args()
 
@@ -70,7 +71,7 @@ def main() -> int:
     out_root = pathlib.Path(a.out) / a.device
     out_root.mkdir(parents=True, exist_ok=True)
     prompts = out_root / "prompts_used.jsonl"
-    n = prepare_prompts(pathlib.Path(a.prompts), prompts, a.n_prompts)
+    n = n_lines(prompts) if a.ppl_only else prepare_prompts(pathlib.Path(a.prompts), prompts, a.n_prompts)
     log = out_root / "run.log"
     common = ["-n", str(a.max_len), "--temp", "0.7", "--top-k", "40", "--top-p", "0.95", "--seed", "1234", "-c", "2048"]
     if a.threads:
@@ -87,7 +88,12 @@ def main() -> int:
                 continue
             jobs.append((m["name"], q, mdir / fn))
 
-    for name, q, path in jobs:
+    if a.ppl_only:  # whatever was measured (e.g. pulled from a phone)
+        jobs = []
+        for mj in sorted(out_root.glob("*/*/model.json")):
+            meta = json.loads(mj.read_text())
+            jobs.append((meta["model"], meta["quant"], mdir / meta["file"]))
+    for name, q, path in ([] if a.ppl_only else jobs):
         if not path.exists():
             print(f"[skip] {name} {q}: {path} missing", flush=True)
             continue

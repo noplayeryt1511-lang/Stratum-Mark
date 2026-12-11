@@ -1,8 +1,12 @@
 build/
+build-android/
 **/build/
+dist/
 __pycache__/
 *.egg-info/
 .pytest_cache/
 *.gguf
-bench/results/raw/
 .venv/
+android/.gradle/
+android/local.properties
+*.part

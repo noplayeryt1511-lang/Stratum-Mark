@@ -146,7 +146,22 @@ def analyze_cell(d: pathlib.Path, key, scorer: CScorer, rng: random.Random):
     tok_pl = mean_of(plain, lambda r: r["timing"]["tok_s"] if r["n_gen"] >= 32 else None)
     smp_wm = sum(r["timing"]["sample_ms"] for r in wm) / max(1, sum(r["timing"]["n_sample"] for r in wm))
     smp_pl = sum(r["timing"]["sample_ms"] for r in plain) / max(1, sum(r["timing"]["n_sample"] for r in plain))
+    tele = {}
+    tp = d / "telemetry.csv"
+    if tp.exists():
+        trows = list(csv.DictReader(open(tp)))
+        def col(name):
+            return [float(r[name]) for r in trows if r.get(name) not in (None, "")]
+        st = col("thermal_status")
+        pols = [k for k in (trows[0].keys() if trows else []) if k.startswith("policy")]
+        top = max(pols, key=lambda k: max(col(k) or [0])) if pols else None
+        fr = col(top) if top else []
+        tele = dict(thermal_status_max=max(st) if st else float("nan"),
+                    batt_c_max=max(col("batt_c")) / 10 if col("batt_c") else float("nan"),
+                    top_cluster_mhz_min=min(fr) / 1000 if fr else float("nan"),
+                    top_cluster_mhz_max=max(fr) / 1000 if fr else float("nan"))
     summ = dict(device=meta["device"], model=meta["model"], quant=meta["quant"], file=meta["file"],
+                interleaved=bool(meta.get("interleaved", False)), **tele,
                 size_mb=round(meta.get("size_bytes", 0) / 2**20),
                 n_prompts=len(wm), mean_len_wm=statistics.fmean(r["n_gen"] for r in wm),
                 mean_len_plain=statistics.fmean(r["n_gen"] for r in plain),
@@ -334,6 +349,24 @@ def report(rows, summ, out: pathlib.Path, device: str, key):
                      f"{fmt(s['ppl_wm_median'])} | {fmt(s['ppl_delta_pct'], 1)}% | {fmt(s['tok_s_plain'], 1)} | "
                      f"{fmt(s['tok_s_wm'], 1)} | {fmt(s['tok_s_overhead_pct'], 1)}% | "
                      f"{fmt(s['sample_ms_per_tok_plain'])} → {fmt(s['sample_ms_per_tok_wm'])} |")
+    # ARPL regime heuristic: decode is bandwidth-bound when halving weight bytes (Q8_0 -> Q4_0) speeds it up
+    reg = []
+    for m in models:
+        t = {s_["quant"]: s_["tok_s_plain"] for s_ in summ if s_["model"] == m}
+        if "Q4_0" in t and "Q8_0" in t and t["Q8_0"] == t["Q8_0"] and t["Q8_0"]:
+            r_ = t["Q4_0"] / t["Q8_0"]
+            reg.append(f"| {m} | {r_:.2f} | {'bandwidth-bound' if r_ >= 1.3 else 'compute-bound'} |")
+    if reg:
+        lines += ["", "## Decode regime (ARPL heuristic: tok/s Q4_0 / Q8_0 ≥ 1.3 means bandwidth-bound)", "",
+                  "| model | Q4_0/Q8_0 | regime |", "|---|---|---|"] + reg
+    if any("thermal_status_max" in s_ for s_ in summ):
+        lines += ["", "## Thermals during the runs", "", "| model | quant | max thermal status | max battery °C | "
+                  "top cluster MHz min–max | interleaved |", "|---|---|---|---|---|---|"]
+        for s_ in sorted(summ, key=lambda s_: (s_["model"], quant_key(s_["quant"]))):
+            if "thermal_status_max" in s_:
+                lines.append(f"| {s_['model']} | {s_['quant']} | {fmt(s_['thermal_status_max'], 0)} | "
+                             f"{fmt(s_['batt_c_max'], 1)} | {fmt(s_['top_cluster_mhz_min'], 0)}–"
+                             f"{fmt(s_['top_cluster_mhz_max'], 0)} | {s_['interleaved']} |")
     lines += ["", f"![detection by length](tpr_by_length_{device}.png)", "",
               f"![z by quantisation](z_by_quant_{device}.png)", "", f"![robustness](robustness_{device}.png)", ""]
     (out / f"report_{device}.md").write_text("\n".join(lines))
@@ -372,7 +405,8 @@ def main():
         w.writeheader()
         w.writerows(rows)
     with open(out / f"summary_{args.device}.csv", "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(summ[0].keys()))
+        keys = list(dict.fromkeys(k for s_ in summ for k in s_))
+        w = csv.DictWriter(f, fieldnames=keys)
         w.writeheader()
         w.writerows(summ)
     plot_all(rows, summ, out, args.device)
