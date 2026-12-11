@@ -1,0 +1,11 @@
+build
+build-android
+dist
+**/build
+**/__pycache__
+**/*.egg-info
+**/.pytest_cache
+android
+bench/results
+*.gguf
+third_party/llama.cpp/build*

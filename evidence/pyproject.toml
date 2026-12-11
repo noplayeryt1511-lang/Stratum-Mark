@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stratum-mark-evidence"
+version = "0.1.0"
+description = "Evidence reports (JSON + PDF) for Stratum Mark text watermarking"
+requires-python = ">=3.10"
+dependencies = ["stratum-mark", "reportlab>=4"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+stratum-mark-evidence = "stratum_mark_evidence.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
