@@ -36,7 +36,7 @@ struct args_t {
     bool  watermark   = true;
     bool  chat        = true;
     bool  ignore_eos  = false;
-    float skip_margin = 25.0f;
+    float skip_margin = 15.0f;
     // overrides of the key file parameters
     double gamma = -1, delta = -1;
     int h = -1;

@@ -31,7 +31,7 @@ typedef struct stratum_mark_sampler_params {
     sm_kgw_params kgw;
     /* Tokens whose logit is below (max_logit - delta - skip_margin) cannot
        become relevant after biasing (relative probability < e^-skip_margin at
-       temperature 1), so their membership is not computed. 0 disables the
+       temperature 1, default 15 -> < 3.1e-7), so their membership is not computed. 0 disables the
        shortcut. Detection is unaffected: membership is defined for all tokens. */
     float skip_margin;
 } stratum_mark_sampler_params;

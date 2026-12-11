@@ -70,6 +70,15 @@ int sm_kgw_is_green(const uint8_t sip_key[16], int32_t token, uint32_t threshold
 void sm_kgw_green_mask(const uint8_t sip_key[16], uint32_t threshold,
                        int32_t n_vocab, uint8_t *mask);
 
+/*
+ * Hot path for samplers: for n records of `stride` bytes starting at base, with
+ * an int32 token id at offset id_off and a float logit at offset logit_off,
+ * adds delta to the logit of every green token whose logit is >= cutoff
+ * (use -INFINITY to process all). Returns the number of evaluated records.
+ */
+size_t sm_kgw_bias_strided(const uint8_t sip_key[16], uint32_t threshold, float delta, float cutoff,
+                           void *base, size_t n, size_t stride, size_t id_off, size_t logit_off);
+
 typedef struct sm_score {
     uint32_t n_tokens;    /* tokens given */
     uint32_t n_scored;    /* unique (context, token) pairs scored */

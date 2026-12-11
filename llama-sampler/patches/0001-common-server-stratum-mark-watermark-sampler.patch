@@ -1,0 +1,151 @@
+diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
+index c454f6bb3..44dacbe5e 100644
+--- a/common/CMakeLists.txt
++++ b/common/CMakeLists.txt
+@@ -155,6 +155,23 @@ endif()
+ target_link_libraries(${TARGET} PUBLIC  llama-common-base)
+ target_link_libraries(${TARGET} PRIVATE cpp-httplib)
+ 
++# Stratum Mark text watermark (https://github.com/noplayeryt1511-lang/stratum-mark)
++option(LLAMA_STRATUM_MARK "llama-common: build the Stratum Mark watermark sampler" OFF)
++if (LLAMA_STRATUM_MARK)
++    set(STRATUM_MARK_DIR "" CACHE PATH "Stratum Mark source tree")
++    if (NOT EXISTS "${STRATUM_MARK_DIR}/core/src/sm_kgw.c")
++        message(FATAL_ERROR "LLAMA_STRATUM_MARK=ON requires STRATUM_MARK_DIR")
++    endif()
++    target_sources(${TARGET} PRIVATE
++        ${STRATUM_MARK_DIR}/core/src/sm_crypto.c
++        ${STRATUM_MARK_DIR}/core/src/sm_kgw.c
++        ${STRATUM_MARK_DIR}/llama-sampler/src/sm_llama_sampler.cpp)
++    target_include_directories(${TARGET} PUBLIC
++        ${STRATUM_MARK_DIR}/core/include
++        ${STRATUM_MARK_DIR}/llama-sampler/include)
++    target_compile_definitions(${TARGET} PUBLIC LLAMA_STRATUM_MARK)
++endif()
++
+ if (LLAMA_LLGUIDANCE)
+     include(ExternalProject)
+     set(LLGUIDANCE_SRC ${CMAKE_BINARY_DIR}/llguidance/source)
+diff --git a/common/arg.cpp b/common/arg.cpp
+index bd8b7c4e9..872d49834 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -2264,6 +2264,37 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             params.sampling.json_schema.clear();
+         }
+     ).set_sampling());
++    add_opt(common_arg(
++        {"--watermark-key"}, "FNAME",
++        "Stratum Mark watermark key file (JSON, scheme kgw v1); watermarks all generated text",
++        [](common_params & params, const std::string & value) {
++            const json k = json::parse(read_file(value));
++            if (k.value("scheme", "") != "kgw" || k.value("version", 0) != 1) {
++                throw std::invalid_argument("unsupported watermark key scheme/version");
++            }
++            const std::string hex = k.at("secret").get<std::string>();
++            if (hex.size() < 32 || hex.size() % 2) {
++                throw std::invalid_argument("invalid watermark secret");
++            }
++            params.sampling.watermark_secret.clear();
++            for (size_t i = 0; i < hex.size(); i += 2) {
++                params.sampling.watermark_secret.push_back((uint8_t) std::stoul(hex.substr(i, 2), nullptr, 16));
++            }
++            params.sampling.watermark_key_id = k.at("key_id").get<std::string>();
++            if (k.contains("params")) {
++                params.sampling.watermark_gamma = k["params"].value("gamma", 0.25f);
++                params.sampling.watermark_delta = k["params"].value("delta", 2.0f);
++                params.sampling.watermark_h     = k["params"].value("h", 1);
++            }
++        }
++    ).set_sampling());
++    add_opt(common_arg(
++        {"--watermark-grammar"},
++        "also watermark grammar / JSON-schema constrained output (default: off, such output is left unmarked)",
++        [](common_params & params) {
++            params.sampling.watermark_with_grammar = true;
++        }
++    ).set_sampling());
+     add_opt(common_arg(
+         {"--grammar-file"}, "FNAME",
+         "file to read grammar from",
+diff --git a/common/common.h b/common/common.h
+index 6f13389fd..b320e3918 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -308,6 +308,15 @@ struct common_params_sampling {
+ 
+     bool backend_sampling = false;
+ 
++    // Stratum Mark text watermark (KGW), active when watermark_secret is non-empty
++    // (requires building with LLAMA_STRATUM_MARK=ON)
++    std::string          watermark_key_id;
++    std::vector<uint8_t> watermark_secret;
++    float                watermark_gamma        = 0.25f;
++    float                watermark_delta        = 2.0f;
++    int32_t              watermark_h            = 1;
++    bool                 watermark_with_grammar = false; // also bias grammar-constrained output
++
+     // print the parameters into a string
+     std::string print() const;
+ };
+diff --git a/common/sampling.cpp b/common/sampling.cpp
+index 078bfd984..789ad2da9 100644
+--- a/common/sampling.cpp
++++ b/common/sampling.cpp
+@@ -16,6 +16,10 @@
+ #include <unordered_map>
+ #include <vector>
+ 
++#ifdef LLAMA_STRATUM_MARK
++#include "stratum_mark_llama.h"
++#endif
++
+ // the ring buffer works similarly to std::deque, but with a fixed capacity
+ // TODO: deduplicate with llama-impl.h
+ template<typename T>
+@@ -349,6 +353,29 @@ struct common_sampler * common_sampler_init(
+         }
+     }
+ 
++#ifdef LLAMA_STRATUM_MARK
++    // watermark first: it biases full-vocabulary logits before truncation/temperature
++    if (!params.watermark_secret.empty()) {
++        if (grmr && !params.watermark_with_grammar) {
++            LOG_DBG("%s: grammar active, watermark disabled for this request\n", __func__);
++        } else {
++            stratum_mark_sampler_params wp = stratum_mark_sampler_default_params();
++            wp.kgw.gamma = params.watermark_gamma;
++            wp.kgw.delta = params.watermark_delta;
++            wp.kgw.h     = (uint32_t) params.watermark_h;
++            llama_sampler * wm = stratum_mark_sampler_init(params.watermark_secret.data(), params.watermark_secret.size(), &wp);
++            if (!wm) {
++                throw std::invalid_argument("invalid watermark parameters");
++            }
++            samplers.push_back(wm);
++            if (params.backend_sampling) {
++                LOG_WRN("%s: backend sampling is not compatible with the watermark sampler, disabling\n", __func__);
++                params.backend_sampling = false;
++            }
++        }
++    }
++#endif
++
+     if (params.mirostat == 0) {
+ 
+         bool use_adaptive_p = false; // see below
+diff --git a/tools/server/server-task.cpp b/tools/server/server-task.cpp
+index 9ba5faba4..6dafc00f7 100644
+--- a/tools/server/server-task.cpp
++++ b/tools/server/server-task.cpp
+@@ -129,6 +129,11 @@ json task_params::to_json(bool only_metrics) const {
+         {"n_probs",                   sampling.n_probs},
+         {"min_keep",                  sampling.min_keep},
+         {"grammar",                   common_grammar_value(sampling.grammar)},
++        {"watermark",                 sampling.watermark_secret.empty() ? json(nullptr) : json{
++                                          {"scheme", "kgw"}, {"version", 1}, {"key_id", sampling.watermark_key_id},
++                                          {"gamma", sampling.watermark_gamma}, {"delta", sampling.watermark_delta},
++                                          {"h", sampling.watermark_h},
++                                          {"active", common_grammar_value(sampling.grammar).empty() || sampling.watermark_with_grammar}}},
+         {"grammar_lazy",              sampling.grammar_lazy},
+         {"grammar_triggers",          grammar_triggers},
+         {"preserved_tokens",          sampling.preserved_tokens},

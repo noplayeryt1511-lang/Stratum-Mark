@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <vector>
 
@@ -61,17 +62,9 @@ void sm_apply(llama_sampler * smpl, llama_token_data_array * cur_p) {
         }
         cutoff = mx - c->delta - c->params.skip_margin;
     }
-    uint64_t evaluated = 0;
-    for (size_t i = 0; i < cur_p->size; i++) {
-        llama_token_data & d = cur_p->data[i];
-        if (!(d.logit >= cutoff)) {   // also skips -inf / NaN
-            continue;
-        }
-        evaluated++;
-        if (sm_kgw_is_green(sk, d.id, c->threshold)) {
-            d.logit += c->delta;
-        }
-    }
+    const uint64_t evaluated = sm_kgw_bias_strided(
+        sk, c->threshold, c->delta, cutoff, cur_p->data, cur_p->size, sizeof(llama_token_data),
+        offsetof(llama_token_data, id), offsetof(llama_token_data, logit));
     c->stats.n_evaluated += evaluated;
     c->stats.n_biased++;
     // logits changed: any previous sort order / selection is invalid
@@ -129,7 +122,7 @@ extern "C" {
 stratum_mark_sampler_params stratum_mark_sampler_default_params(void) {
     stratum_mark_sampler_params p;
     p.kgw = sm_kgw_default_params();
-    p.skip_margin = 25.0f;
+    p.skip_margin = 15.0f;
     return p;
 }
 

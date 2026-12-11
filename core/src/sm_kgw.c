@@ -97,6 +97,27 @@ void sm_kgw_green_mask(const uint8_t sip_key[16], uint32_t threshold,
     }
 }
 
+size_t sm_kgw_bias_strided(const uint8_t sip_key[16], uint32_t threshold, float delta, float cutoff,
+                           void *base, size_t n, size_t stride, size_t id_off, size_t logit_off) {
+    uint64_t k0, k1;
+    split_key(sip_key, &k0, &k1);
+    uint8_t *p = (uint8_t *)base;
+    size_t evaluated = 0;
+    for (size_t i = 0; i < n; i++, p += stride) {
+        float lg;
+        memcpy(&lg, p + logit_off, sizeof lg);
+        if (!(lg >= cutoff)) continue; /* also skips -inf and NaN */
+        int32_t id;
+        memcpy(&id, p + id_off, sizeof id);
+        evaluated++;
+        if ((uint32_t)(sip24_u32(k0, k1, (uint32_t)id) >> 32) < threshold) {
+            lg += delta;
+            memcpy(p + logit_off, &lg, sizeof lg);
+        }
+    }
+    return evaluated;
+}
+
 double sm_p_value_from_z(double z) {
     return 0.5 * erfc(z / sqrt(2.0));
 }
