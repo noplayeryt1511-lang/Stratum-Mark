@@ -1,0 +1,1 @@
+{"model": "gemma3-1b", "quant": "Q4_0", "file": "gemma-3-1b-it-Q4_0.gguf", "size_bytes": 721918496, "device": "desktop"}

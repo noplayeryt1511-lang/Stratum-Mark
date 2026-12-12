@@ -1,0 +1,1 @@
+{"model": "gemma3-1b", "quant": "BF16", "file": "gemma-3-1b-it-BF16.gguf", "size_bytes": 2006573344, "device": "desktop"}
