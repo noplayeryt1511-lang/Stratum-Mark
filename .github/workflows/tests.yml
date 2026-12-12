@@ -1,0 +1,32 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build native libraries and C tests
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGGML_NATIVE=OFF -DLLAMA_CURL=OFF
+          cmake --build build -j"$(nproc)"
+          cmake -S core -B core/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build core/build -j"$(nproc)"
+      - name: C tests (core, sampler, test vectors)
+        run: cd build && ctest --output-on-failure
+      - name: Python packages
+        run: pip install -e "detector-py[test]" -e "api[test]" -e "evidence[test]"
+      - name: Python tests (incl. C <-> Python cross-check)
+        run: pytest -q detector-py/tests api/tests evidence/tests

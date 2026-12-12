@@ -1,0 +1,42 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: core + llama-sampler (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGGML_NATIVE=OFF -DLLAMA_CURL=OFF
+      - name: Build
+        run: cmake --build build -j"$(nproc)" --target sm-generate stratum_mark_llama
+      - name: llama.cpp patch applies
+        run: cd third_party/llama.cpp && git apply --check ../../llama-sampler/patches/0001-*.patch
+
+  server-image:
+    name: server image (llama-server + watermark)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: server/Dockerfile
+          push: false
+          tags: stratum-mark-server:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
