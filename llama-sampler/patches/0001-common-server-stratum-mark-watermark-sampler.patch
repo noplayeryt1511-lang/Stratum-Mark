@@ -57,14 +57,14 @@ index bd8b7c4e9..872d49834 100644
 +                params.sampling.watermark_h     = k["params"].value("h", 1);
 +            }
 +        }
-+    ).set_sampling());
++    ).set_env("LLAMA_ARG_WATERMARK_KEY").set_sampling());
 +    add_opt(common_arg(
 +        {"--watermark-grammar"},
 +        "also watermark grammar / JSON-schema constrained output (default: off, such output is left unmarked)",
 +        [](common_params & params) {
 +            params.sampling.watermark_with_grammar = true;
 +        }
-+    ).set_sampling());
++    ).set_env("LLAMA_ARG_WATERMARK_GRAMMAR").set_sampling());
      add_opt(common_arg(
          {"--grammar-file"}, "FNAME",
          "file to read grammar from",

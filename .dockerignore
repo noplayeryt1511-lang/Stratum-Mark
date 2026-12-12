@@ -9,3 +9,4 @@ android
 bench/results
 *.gguf
 third_party/llama.cpp/build*
+third_party/llama.cpp/.git
