@@ -1,0 +1,1 @@
+{"model": "qwen2.5-1.5b", "quant": "Q8_0", "file": "qwen2.5-1.5b-instruct-q8_0.gguf", "size_bytes": 1894532128, "device": "desktop"}
