@@ -171,7 +171,9 @@ def analyze_cell(d: pathlib.Path, key, scorer: CScorer, rng: random.Random):
                 if ppl_wm and ppl_pl else float("nan"),
                 tok_s_wm=tok_wm, tok_s_plain=tok_pl,
                 tok_s_overhead_pct=100 * (1 - tok_wm / tok_pl) if tok_pl == tok_pl and tok_pl else float("nan"),
-                sample_ms_per_tok_wm=smp_wm, sample_ms_per_tok_plain=smp_pl)
+                sample_ms_per_tok_wm=smp_wm, sample_ms_per_tok_plain=smp_pl,
+                # robust estimate: extra sampling time relative to the plain per-token time
+                sampler_overhead_pct=100 * (smp_wm - smp_pl) * tok_pl / 1000 if tok_pl == tok_pl and tok_pl else float("nan"))
     return rows, summ
 
 
@@ -340,15 +342,19 @@ def report(rows, summ, out: pathlib.Path, device: str, key):
         lines.append(f"| {L} | " + " | ".join(cells) + " |")
     lines += ["", "## Quality and speed", "",
               "Perplexity: median over prompts, first 256 generated tokens, judged by an oracle "
-              "(Qwen2.5-1.5B-Instruct Q8_0, re-tokenized). tok/s: decode throughput of the same run.", "",
-              "| model | quant | size MB | PPL plain | PPL marked | Δ PPL | tok/s plain | tok/s marked | overhead | "
-              "sampling ms/token (plain → marked) |",
-              "|---|---|---|---|---|---|---|---|---|---|"]
+              "(Qwen2.5-1.5B-Instruct Q8_0, re-tokenized). tok/s: decode throughput of the same run. "
+              "Δ tok/s compares two separate runs and carries run-to-run noise of several percent; "
+              "'sampler overhead' is the measured extra sampling time per token divided by the plain "
+              "time per token, the more robust figure.", "",
+              "| model | quant | size MB | PPL plain | PPL marked | Δ PPL | tok/s plain | tok/s marked | Δ tok/s | "
+              "sampling ms/token (plain → marked) | sampler overhead |",
+              "|---|---|---|---|---|---|---|---|---|---|---|"]
     for s in sorted(summ, key=lambda s: (s["model"], quant_key(s["quant"]))):
         lines.append(f"| {s['model']} | {s['quant']} | {s['size_mb']} | {fmt(s['ppl_plain_median'])} | "
                      f"{fmt(s['ppl_wm_median'])} | {fmt(s['ppl_delta_pct'], 1)}% | {fmt(s['tok_s_plain'], 1)} | "
                      f"{fmt(s['tok_s_wm'], 1)} | {fmt(s['tok_s_overhead_pct'], 1)}% | "
-                     f"{fmt(s['sample_ms_per_tok_plain'])} → {fmt(s['sample_ms_per_tok_wm'])} |")
+                     f"{fmt(s['sample_ms_per_tok_plain'])} → {fmt(s['sample_ms_per_tok_wm'])} | "
+                     f"{fmt(s['sampler_overhead_pct'], 1)}% |")
     # ARPL regime heuristic: decode is bandwidth-bound when halving weight bytes (Q8_0 -> Q4_0) speeds it up
     reg = []
     for m in models:
