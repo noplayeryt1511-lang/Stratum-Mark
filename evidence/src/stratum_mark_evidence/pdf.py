@@ -16,7 +16,7 @@ L = {
                wm="Wasserzeichen", scheme="Verfahren", key="Schlüssel-ID", fp="Schlüssel-Fingerprint",
                params="Parameter", det="Erkennung", thr="Schwelle", tfpr="Theoretische Falsch-Positiv-Rate",
                minok="Mindestanzahl bewerteter Tokens", res="Messergebnis", set_="Textmenge", n="Texte",
-               rate="Erkennungsrate", ci="95%-KI", zmed="z (Median)", ins="nicht aussagekräftig",
+               rate="Erkennungsrate", ci="95%-KI", zmed="z (Median)", ins="unzureichend<br/>(&lt; 50 Tokens)",
                marked="Markierte Ausgaben", control="Kontrolltexte (unmarkiert)", tool="Werkzeug",
                toolhash="Werkzeug-Hash (SHA-256)", ver="Versionen", rhash="Berichts-Hash (SHA-256)",
                notes="Anmerkungen", legal="Hinweis", desc=(
@@ -30,7 +30,7 @@ L = {
                wm="Watermark", scheme="Scheme", key="Key ID", fp="Key fingerprint", params="Parameters",
                det="Detection", thr="Threshold", tfpr="Theoretical false-positive rate",
                minok="Minimum scored tokens", res="Measured result", set_="Text set", n="Texts",
-               rate="Detection rate", ci="95% CI", zmed="z (median)", ins="inconclusive",
+               rate="Detection rate", ci="95% CI", zmed="z (median)", ins="insufficient<br/>(&lt; 50 tokens)",
                marked="Marked outputs", control="Control texts (unmarked)", tool="Tool",
                toolhash="Tool hash (SHA-256)", ver="Versions", rhash="Report hash (SHA-256)", notes="Notes",
                legal="Notice", desc=(
@@ -54,7 +54,8 @@ def render_pdf(rep: dict, path: str, lang: str = "de") -> None:
     ss = getSampleStyleSheet()
     body = ParagraphStyle("b", parent=ss["BodyText"], fontSize=9, leading=12)
     small = ParagraphStyle("s", parent=body, fontSize=7.5, leading=10, textColor=colors.HexColor("#555555"))
-    h2 = ParagraphStyle("h2", parent=ss["Heading2"], fontSize=12, spaceBefore=8, spaceAfter=4)
+    h2 = ParagraphStyle("h2", parent=ss["Heading2"], fontSize=12, spaceBefore=8, spaceAfter=4,
+                        keepWithNext=1)  # never leave a heading alone at the page end
     doc = SimpleDocTemplate(path, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm,
                             bottomMargin=16 * mm, title=t["title"], author="Stratum Mark")
 
@@ -82,16 +83,18 @@ def render_pdf(rep: dict, path: str, lang: str = "de") -> None:
     story += [Paragraph(t["det"], h2), kv([(t["thr"], f"z >= {d['z_threshold']:g}"),
                                            (t["tfpr"], f"{d['theoretical_fpr']:.2e}"),
                                            (t["minok"], d["min_scored_tokens"])])]
-    hdr = [t["set_"], t["n"], t["rate"], t["ci"], t["zmed"], t["ins"]]
+    th = ParagraphStyle("th", parent=body, fontName="Helvetica-Bold", fontSize=8.5, leading=10, alignment=2)
+    th_left = ParagraphStyle("thl", parent=th, alignment=0)
+    hdr = [Paragraph(t["set_"], th_left)] + [Paragraph(t[k], th) for k in ("n", "rate", "ci", "zmed", "ins")]
     rows = [hdr]
     for label, s in ((t["marked"], d["marked"]), (t["control"], d["control"])):
         rows.append([label, s["n_texts"], _pct(s["rate"]), f"{_pct(s['rate_ci95'][0])} - {_pct(s['rate_ci95'][1])}",
                      _num(s["z_median"]), s["n_insufficient"]])
-    tb = Table(rows, colWidths=[48 * mm, 14 * mm, 28 * mm, 40 * mm, 22 * mm, 22 * mm])
+    tb = Table(rows, colWidths=[44 * mm, 14 * mm, 31 * mm, 34 * mm, 21 * mm, 30 * mm])
     tb.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 8.5), ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
                             ("LINEBELOW", (0, 0), (-1, 0), 0.6, colors.black),
                             ("LINEBELOW", (0, 1), (-1, -1), 0.25, colors.HexColor("#dddddd")),
-                            ("ALIGN", (1, 0), (-1, -1), "RIGHT")]))
+                            ("ALIGN", (1, 0), (-1, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, 0), "BOTTOM")]))
     story += [Paragraph(t["res"], h2), tb]
     tool = rep["tool"]
     story += [Paragraph(t["tool"], h2), kv([

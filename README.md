@@ -115,6 +115,9 @@ stratum-mark-evidence --key-file my_key.json --model-gguf model.gguf \
 # -> report.json (hashed) + report.pdf; check later with --verify report.json
 ```
 
+Samples from the benchmark data: [German](evidence/examples/beispiel_qwen2.5-1.5b_q4_k_m.pdf),
+[English](evidence/examples/example_qwen2.5-1.5b_q4_k_m.pdf).
+
 ## Architecture
 
 ```mermaid
