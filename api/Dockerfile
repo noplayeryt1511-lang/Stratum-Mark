@@ -8,9 +8,10 @@ COPY CMakeLists.txt ./
 COPY core core
 COPY llama-sampler llama-sampler
 COPY third_party/llama.cpp third_party/llama.cpp
-# portable x86-64 build (no -march=native in an image), CPU only, shared libs
+# portable x86-64 build (no -march=native in an image), CPU only, shared libs, no OpenMP
+# (only the vocabulary is used, and the slim runtime image has no libgomp)
 RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSM_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=ON \
-      -DGGML_NATIVE=OFF -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF \
+      -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF \
  && cmake --build build -j"$(nproc)" --target stratum_mark_llama \
  && mkdir -p /out/lib && find build -name '*.so*' -exec cp -P {} /out/lib/ \;
 COPY detector-py detector-py
