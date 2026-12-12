@@ -50,10 +50,21 @@ curl -s localhost:8080/v1/chat/completions -H 'content-type: application/json' \
 $RUN $IMG stratum-mark detect --key-file /work/key.json --model-gguf /work/model.gguf --text /work/answer.txt
 ```
 
-<!-- QUICKSTART_OUTPUT -->
+Output of exactly these steps (Qwen2.5-1.5B-Instruct Q4_K_M, CPU):
 
-Without the key, or for text that was not generated with it, the verdict is `NOT WATERMARKED`. Below 50
-scored tokens it is `INSUFFICIENT`.
+```
+verdict:          WATERMARKED
+                  Watermark detected: the green-token rate is far above chance for this key.
+z-score:          7.573  (threshold 4)
+p-value:          1.827e-14  (exact binomial 7.027e-13)
+false-pos. rate:  3.167e-05 at z >= 4
+tokens:           498 total, 321 scored, 139 green (43.3%, expected 25% without watermark)
+key:              demo (kgw v1, gamma=0.25, delta=2.0, h=1)
+```
+
+Without the key, or for text that was not generated with it, the verdict is `NOT_WATERMARKED` (same
+prompt from a server without the key: z = 0.8). Below 50 scored tokens it is `INSUFFICIENT`. Streaming
+responses are marked the same way (z = 9.1 on a streamed story).
 
 The image is not published yet? Build it yourself (about 15 minutes):
 `git clone --recursive https://github.com/noplayeryt1511-lang/Stratum-Mark && cd Stratum-Mark &&
