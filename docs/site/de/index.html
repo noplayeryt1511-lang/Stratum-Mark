@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stratum Mark – Text-Wasserzeichen nach EU AI Act Art. 50 Abs. 2 für llama.cpp</title>
+<meta name="description" content="KI-generierte Texte auf eigenen llama.cpp- und llama-server-Installationen markieren, erkennen und nachweisen. Open-Source-KGW-Wasserzeichen, Erkennungs-CLI und Compliance-Nachweis.">
+<link rel="alternate" hreflang="en" href="../">
+<link rel="alternate" hreflang="de" href="./">
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./"><span class="mark" aria-hidden="true"></span>Stratum Mark</a>
+    <nav class="nav" aria-label="Hauptmenü">
+      <a href="#why">Warum</a>
+      <a href="#results">Ergebnisse</a>
+      <a href="#how">So funktioniert's</a>
+      <a href="#pricing">Preise</a>
+      <a href="https://github.com/noplayeryt1511-lang/Stratum-Mark">GitHub</a>
+      <a class="lang" href="../" hreflang="en" lang="en">EN</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <div class="eyebrow">EU AI Act Art. 50 Abs. 2 · llama.cpp · llama-server</div>
+    <h1>KI-Texte markieren, erkennen, nachweisen.</h1>
+    <p class="lead">Seit dem 2. August 2026 müssen Anbieter generativer KI deren Ausgaben maschinenlesbar
+      kennzeichnen. vLLM und transformers bringen Wasserzeichen mit, llama.cpp bisher nicht. Stratum Mark baut
+      sie in Ihren eigenen llama-server ein, erkennt sie und dokumentiert sie für Prüfungen.</p>
+    <div class="ctas">
+      <a class="btn primary" href="#waitlist">Auf die Warteliste</a>
+      <a class="btn" href="https://github.com/noplayeryt1511-lang/Stratum-Mark">Auf GitHub ansehen</a>
+    </div>
+    <pre class="terminal" aria-label="Beispiel einer Erkennung"><span class="c">$ stratum-mark detect --key-file key.json --model-gguf qwen2.5-0.5b.gguf --text antwort.txt</span>
+verdict:          <span class="ok">WATERMARKED</span>
+z-score:          12.905  (threshold 4)
+false-pos. rate:  3.167e-05 at z >= 4
+tokens:           326 total, 248 scored, 150 green (60.5%, expected 25% without watermark)
+key:              bench-public-v1 (kgw v1, gamma=0.25, delta=2.0, h=1)</pre>
+  </div>
+
+  <section id="why">
+    <div class="wrap">
+      <h2>Gebaut für selbst betriebene Modelle</h2>
+      <p class="sub">Das Wasserzeichen entsteht im Sampler von llama.cpp. Kein Text verlässt Ihre Server, um
+        markiert zu werden.</p>
+      <div class="grid g3">
+        <div class="card">
+          <div class="icon" aria-hidden="true">1</div>
+          <h3>Läuft in Ihrem llama-server</h3>
+          <p>Ein Parameter: <code>--watermark-key</code>. Funktioniert mit der OpenAI-kompatiblen API,
+            Streaming und spekulativem Decoding. Open Source, prüfbarer C-Kern.</p>
+        </div>
+        <div class="card">
+          <div class="icon" aria-hidden="true">2</div>
+          <h3>Jede Quantisierung, gleicher Nachweis</h3>
+          <p>Die grüne Liste hängt nur vom Schlüssel und den Token-IDs ab. Text aus einem Q4_0-Modell wird nach
+            genau derselben Regel erkannt wie Text aus F16.</p>
+        </div>
+        <div class="card">
+          <div class="icon" aria-hidden="true">3</div>
+          <h3>Nachweis für Prüfungen</h3>
+          <p>Gehashte JSON- und PDF-Berichte: Modell, Quantisierung, Verfahren, Schlüssel-ID, Parameter,
+            Erkennungsrate und Falsch-Positiv-Rate auf Kontrolltexten.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="results">
+    <div class="wrap">
+      <h2>Gemessen, nicht versprochen</h2>
+      <p class="sub">Desktop-Benchmark: Qwen2.5 0.5B/1.5B, Llama 3.2 1B, Gemma 3 1B, jeweils in Q4_0, Q4_K_M,
+        Q8_0 und F16; 32 Prompts, bis 512 Tokens; Erkennung auf neu tokenisiertem Text.</p>
+      <div class="grid g4">
+        <div class="card stat">
+          <div class="num">0 / 2.500</div>
+          <div class="lbl">Fehlalarme</div>
+          <div class="ctx">unmarkierte Ausgaben, geprüft mit dem richtigen Schlüssel</div>
+        </div>
+        <div class="card stat">
+          <div class="num">91–97 %</div>
+          <div class="lbl">erkannt bei 256 Tokens</div>
+          <div class="ctx">Qwen2.5-Modelle, alle vier Quantisierungen</div>
+        </div>
+        <div class="card stat">
+          <div class="num">Q4 = F16</div>
+          <div class="lbl">gleich starke Erkennung</div>
+          <div class="ctx">Median z 7,2–8,2 über alle Quantisierungen (Qwen2.5-1.5B)</div>
+        </div>
+        <div class="card stat">
+          <div class="num">&lt; 4 %</div>
+          <div class="lbl">Mehraufwand pro Token</div>
+          <div class="ctx">0,4–3,6 % über alle 16 Modell/Quant-Paare</div>
+        </div>
+      </div>
+      <p class="note">Die Ergebnisse hängen vom Modell ab: Sehr selbstsichere Modelle (z. B. Gemma 3 1B) brauchen
+        einen stärkeren Bias (δ = 3: 15/16 erkannt bei 256 Tokens). Alle Tabellen und Rohdaten:
+        <a href="https://github.com/noplayeryt1511-lang/Stratum-Mark/blob/HEAD/docs/benchmark-desktop.md">Benchmark-Bericht</a>
+        (Englisch).</p>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <h2>So funktioniert's</h2>
+      <p class="sub">KGW-Wasserzeichen (Kirchenbauer et al., 2023): Ein geheimer Schlüssel teilt das Vokabular an
+        jeder Position in grüne und rote Tokens. Bei der Erzeugung werden grüne Tokens leicht bevorzugt, bei der
+        Erkennung werden sie gezählt.</p>
+      <div class="grid g3 steps">
+        <div class="card step">
+          <h3>Schlüssel erzeugen</h3>
+          <p>Ein 256-Bit-Geheimnis mit Verfahren, Version und Schlüssel-ID. Es bleibt bei Ihnen.</p>
+          <code>stratum-mark keygen --out key.json</code>
+        </div>
+        <div class="card step">
+          <h3>Mit Wasserzeichen ausliefern</h3>
+          <p>llama-server aus unserem Docker-Image starten. Jede Antwort wird markiert.</p>
+          <code>llama-server -m model.gguf --watermark-key key.json</code>
+        </div>
+        <div class="card step">
+          <h3>Erkennen und nachweisen</h3>
+          <p>Beliebige Texte per CLI oder API prüfen und einen Nachweisbericht exportieren.</p>
+          <code>stratum-mark detect --key-file key.json ...</code>
+        </div>
+      </div>
+
+      <h3 style="margin:44px 0 14px">Ehrliche Grenzen</h3>
+      <div class="limits">
+        <div class="card"><h3>Kurze Texte</h3><p>Unter ca. 50 bewerteten Tokens lautet das Ergebnis
+          „nicht aussagekräftig“. Verlässlich wird es ab einigen hundert Tokens.</p></div>
+        <div class="card"><h3>Umformulieren</h3><p>Leichte Bearbeitung übersteht das Zeichen (78 % erkannt bei
+          10 % ersetzten Tokens, 512 Tokens). Eine Umformulierung durch ein anderes Modell entfernt es.</p></div>
+        <div class="card"><h3>„Soweit technisch möglich“</h3><p>Art. 50 Abs. 2 verlangt eine Kennzeichnung,
+          soweit technisch möglich. Stratum Mark dokumentiert, was gemessen wurde, einschließlich der
+          Grenzen.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="pricing">
+    <div class="wrap">
+      <h2>Preise</h2>
+      <p class="sub">Wasserzeichen und Erkennung sind Open Source. Gehostete Dienste starten mit einer kleinen
+        Gruppe von Gründungskunden.</p>
+      <div class="grid g3">
+        <div class="card price">
+          <span class="tag">Verfügbar</span>
+          <h3>Open Source</h3>
+          <div class="amount">Selbst betrieben</div>
+          <p>Alles, um auf eigener Infrastruktur zu markieren und zu erkennen.</p>
+          <ul><li>llama.cpp-Sampler und llama-server-Image</li><li>Erkennungs-CLI</li><li>Generator für Nachweisberichte</li></ul>
+        </div>
+        <div class="card price">
+          <span class="tag soon">Gründungskunde – bald verfügbar</span>
+          <h3>Gehostete Erkennung</h3>
+          <div class="amount">API in der EU</div>
+          <p>Erkennung als Dienst für Ihre Schlüssel, damit Prüfer und Partner Texte verifizieren können.</p>
+          <ul><li>Schlüssel verschlüsselt gespeichert</li><li>Keine Speicherung oder Protokollierung von Texten</li><li>Prüfpfad der Erkennungen</li></ul>
+        </div>
+        <div class="card price">
+          <span class="tag soon">Gründungskunde – bald verfügbar</span>
+          <h3>Compliance-Nachweis</h3>
+          <div class="amount">Pro System</div>
+          <p>Gemessene Erkennungs- und Falsch-Positiv-Raten für Ihr Modell und Ihr Setup, dokumentiert.</p>
+          <ul><li>Benchmark auf Ihrem Modell und Ihrer Quantisierung</li><li>Signierter JSON- und PDF-Bericht</li><li>Unterstützung bei der Integration</li></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="waitlist">
+    <div class="wrap waitlist">
+      <div>
+        <h2>Auf die Warteliste</h2>
+        <p class="sub">Früher Zugang zu gehosteter Erkennung und Compliance-Nachweis, mit Konditionen für
+          Gründungskunden.</p>
+        <p class="small">Vorerst öffnet das Formular Ihr E-Mail-Programm mit einer vorbereiteten Nachricht. Wir
+          nutzen Ihre Adresse nur, um Sie zu Stratum Mark zu kontaktieren, und löschen sie auf Wunsch. Details:
+          <a href="../datenschutz.html">Datenschutzerklärung</a>.</p>
+      </div>
+      <!-- data-mailto vor der Veröffentlichung auf die Warteliste-Adresse setzen. -->
+      <form id="waitlist-form" novalidate
+            data-mailto="waitlist@example.com"
+            data-subject="Stratum Mark Warteliste"
+            data-line-intro="Bitte nehmen Sie mich in die Warteliste von Stratum Mark auf."
+            data-line-email="E-Mail" data-line-company="Unternehmen" data-line-interest="Interesse"
+            data-line-consent="Ich willige ein, dass meine Angaben genutzt werden, um mich zu Stratum Mark zu kontaktieren (Datenschutzerklärung).">
+        <label for="email">Geschäftliche E-Mail</label>
+        <input id="email" name="email" type="email" autocomplete="email" required placeholder="sie@firma.de">
+        <label for="company">Unternehmen <span style="color:var(--muted);font-weight:400">(optional)</span></label>
+        <input id="company" name="company" type="text" autocomplete="organization">
+        <label for="interest">Interesse an</label>
+        <select id="interest" name="interest">
+          <option>Gehostete Erkennung</option>
+          <option>Compliance-Nachweis</option>
+          <option>Unterstützung beim Selbstbetrieb</option>
+          <option>Nur Projekt verfolgen</option>
+        </select>
+        <label class="consent"><input type="checkbox" name="consent" required>
+          <span>Ich willige ein, dass meine Angaben genutzt werden, um mich zu Stratum Mark zu kontaktieren. Ich
+            kann die Einwilligung jederzeit widerrufen. Siehe <a href="../datenschutz.html">Datenschutzerklärung</a>.</span></label>
+        <button class="btn primary" type="submit">Auf die Warteliste</button>
+        <p id="waitlist-done" class="small" hidden>Ihr E-Mail-Programm sollte sich jetzt öffnen. Falls nicht,
+          schreiben Sie an die Adresse im <a href="../impressum.html">Impressum</a>.</p>
+      </form>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <div class="disclaimer">Technisches Werkzeug, keine Rechtsberatung.</div>
+      <div>© 2026 Stratum Mark</div>
+    </div>
+    <nav aria-label="Rechtliches">
+      <a href="../impressum.html">Impressum</a>
+      <a href="../datenschutz.html">Datenschutz</a>
+      <a href="https://github.com/noplayeryt1511-lang/Stratum-Mark">GitHub</a>
+      <a href="../" hreflang="en" lang="en">English</a>
+    </nav>
+  </div>
+</footer>
+
+<script src="../assets/waitlist.js"></script>
+</body>
+</html>
