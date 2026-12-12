@@ -1,0 +1,1 @@
+{"model": "qwen2.5-0.5b", "quant": "F16", "file": "qwen2.5-0.5b-instruct-fp16.gguf", "size_bytes": 1266425696, "device": "desktop"}

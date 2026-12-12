@@ -1,0 +1,1 @@
+{"model": "llama3.2-1b", "quant": "Q4_K_M", "file": "Llama-3.2-1B-Instruct-Q4_K_M.gguf", "size_bytes": 807694464, "device": "desktop"}
