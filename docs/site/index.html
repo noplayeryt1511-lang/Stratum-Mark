@@ -3,183 +3,169 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Stratum Mark – EU AI Act Art. 50(2) text watermarking for llama.cpp</title>
-<meta name="description" content="Mark, detect and prove AI-generated text on your own llama.cpp and llama-server deployments. Open-source KGW watermark, detection CLI and compliance evidence.">
+<title>Stratum Mark</title>
+<meta name="description" content="Open-source text watermarking for llama.cpp and llama-server under EU AI Act Art. 50(2): mark generated text, detect it, and document it.">
 <link rel="alternate" hreflang="de" href="de/">
 <link rel="alternate" hreflang="en" href="./">
+<link rel="preload" href="assets/fonts/inter-tight-latin-300-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="assets/style.css">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 </head>
 <body>
 
-<header class="top">
-  <div class="wrap">
-    <a class="brand" href="./"><span class="mark" aria-hidden="true"></span>Stratum Mark</a>
-    <nav class="nav" aria-label="Main">
-      <a href="#why">Why</a>
-      <a href="#results">Results</a>
-      <a href="#how">How it works</a>
-      <a href="#pricing">Pricing</a>
+<header>
+  <div class="in">
+    <a class="word" href="./">Stratum Mark</a>
+    <nav aria-label="Main">
+      <a class="hide" href="#results">Results</a>
+      <a class="hide" href="#setup">Setup</a>
+      <a class="hide" href="#pricing">Pricing</a>
       <a href="https://github.com/noplayeryt1511-lang/Stratum-Mark">GitHub</a>
-      <a class="lang" href="de/" hreflang="de" lang="de">DE</a>
+      <a href="de/" hreflang="de" lang="de">Deutsch</a>
     </nav>
   </div>
 </header>
 
 <main>
-  <div class="wrap hero">
-    <div class="eyebrow">EU AI Act Art. 50(2) · llama.cpp · llama-server</div>
-    <h1>Mark, detect and prove AI-generated text.</h1>
-    <p class="lead">Since 2 August 2026, providers of generative AI have to mark its output machine-readably.
-      vLLM and transformers ship watermarking. llama.cpp did not. Stratum Mark adds it to your own
-      llama-server, detects it, and documents it for audits.</p>
-    <div class="ctas">
-      <a class="btn primary" href="#waitlist">Join the waitlist</a>
-      <a class="btn" href="https://github.com/noplayeryt1511-lang/Stratum-Mark">View on GitHub</a>
-    </div>
-    <pre class="terminal" aria-label="Example detection"><span class="c">$ stratum-mark detect --key-file key.json --model-gguf qwen2.5-0.5b.gguf --text answer.txt</span>
-verdict:          <span class="ok">WATERMARKED</span>
-z-score:          12.905  (threshold 4)
-false-pos. rate:  3.167e-05 at z >= 4
-tokens:           326 total, 248 scored, 150 green (60.5%, expected 25% without watermark)
-key:              bench-public-v1 (kgw v1, gamma=0.25, delta=2.0, h=1)</pre>
-  </div>
+  <section class="band">
+    <div class="in hero">
+      <div>
+        <h1>Mark the text your llama-server writes, and detect it again later.</h1>
+        <p class="lead">Since 2 August 2026, Art. 50(2) of the EU AI Act requires AI-generated text to be marked
+          in a machine-readable way. vLLM and transformers have watermarking built in, llama.cpp did not.
+          Stratum Mark adds it: an open-source watermark for llama.cpp and llama-server, a detector, and
+          evidence reports for audits.</p>
+        <div class="ctas">
+          <a class="btn go" href="#waitlist">Join the waitlist</a>
+          <a class="btn" href="https://github.com/noplayeryt1511-lang/Stratum-Mark">Source on GitHub</a>
+        </div>
+      </div>
 
-  <section id="why">
-    <div class="wrap">
-      <h2>Built for self-hosted inference</h2>
-      <p class="sub">The watermark runs inside the llama.cpp sampler. No text leaves your servers to get marked.</p>
-      <div class="grid g3">
-        <div class="card">
-          <div class="icon" aria-hidden="true">1</div>
-          <h3>Runs in your llama-server</h3>
-          <p>One flag, <code>--watermark-key</code>. Works with the OpenAI-compatible API, streaming and
-            speculative decoding. Open source, auditable C core.</p>
+      <div class="sample" id="sample"
+           data-locale="en" data-prompt="Prompt:"
+           data-green="tokens on the green list" data-share="green share, 25 % expected" data-z="z-score, threshold 4"
+           data-yes="Watermarked." data-yes-note="Far more green tokens than chance allows for this key."
+           data-no="Not watermarked." data-no-note="Same prompt, generated without the key: a chance level of green tokens.">
+        <div class="bar">
+          <span>Real output of Qwen2.5-1.5B (Q4_K_M), first 125 tokens. Highlighted: tokens on the key's green list.</span>
+          <span class="seg" role="group" aria-label="Show sample">
+            <button type="button" data-show="wm" aria-pressed="true">With key</button>
+            <button type="button" data-show="plain" aria-pressed="false">Without key</button>
+          </span>
         </div>
-        <div class="card">
-          <div class="icon" aria-hidden="true">2</div>
-          <h3>Any quantization, same proof</h3>
-          <p>The green list depends only on the key and the token ids. Text from a Q4_0 model is detected by
-            exactly the same rule as text from F16.</p>
-        </div>
-        <div class="card">
-          <div class="icon" aria-hidden="true">3</div>
-          <h3>Evidence for audits</h3>
-          <p>Hash-sealed JSON and PDF reports: model, quantization, scheme, key id, parameters, detection
-            rate and false-positive rate on control texts.</p>
-        </div>
+        <div class="prompt"></div>
+        <div class="text"></div>
+        <div class="readout"></div>
+        <div class="verdict"></div>
       </div>
     </div>
   </section>
 
-  <section id="results">
-    <div class="wrap">
-      <h2>Measured, not promised</h2>
-      <p class="sub">Desktop benchmark: Qwen2.5 0.5B/1.5B, Llama 3.2 1B, Gemma 3 1B, each in Q4_0, Q4_K_M, Q8_0
-        and F16; 32 prompts, up to 512 tokens; detection on re-tokenized text.</p>
-      <div class="grid g4">
-        <div class="card stat">
-          <div class="num">0 / 2,500</div>
-          <div class="lbl">false positives</div>
-          <div class="ctx">unmarked outputs, scored with the right key</div>
-        </div>
-        <div class="card stat">
-          <div class="num">91–97 %</div>
-          <div class="lbl">detected at 256 tokens</div>
-          <div class="ctx">Qwen2.5 models, all four quantizations</div>
-        </div>
-        <div class="card stat">
-          <div class="num">Q4 = F16</div>
-          <div class="lbl">same detection strength</div>
-          <div class="ctx">median z 7.2–8.2 across quants (Qwen2.5-1.5B)</div>
-        </div>
-        <div class="card stat">
-          <div class="num">&lt; 4 %</div>
-          <div class="lbl">extra time per token</div>
-          <div class="ctx">0.4–3.6 % across all 16 model/quant pairs</div>
-        </div>
+  <section class="band deep" id="results">
+    <div class="in">
+      <h2>No false alarms in 2,500 unmarked texts, and detection that does not care about quantization.</h2>
+      <div class="figs">
+        <div><b>0 / 2,500</b><span>unmarked outputs flagged with the right key, across all models, quantizations and lengths</span></div>
+        <div><b>Q4_0 = F16</b><span>the same detection strength at every quantization: median z 7.2 to 8.2 for Qwen2.5-1.5B</span></div>
+        <div><b>under 4 %</b><span>extra time per token, 0.4 to 3.6 % across all 16 model and quantization pairs</span></div>
       </div>
-      <p class="note">Results vary by model: confident models (e.g. Gemma 3 1B) need a larger bias
-        (δ = 3: 15/16 detected at 256 tokens). Full tables and raw data:
+
+      <h3>Share of watermarked answers detected at 256 tokens</h3>
+      <p class="small">Range over Q4_0, Q4_K_M, Q8_0 and F16, 32 prompts each. Detection runs on re-tokenized text.</p>
+      <div class="rows">
+        <div class="row"><span>Qwen2.5-0.5B</span><div class="track"><div class="rng" style="left:91%;width:6%"></div></div><span class="v">91–97 %</span></div>
+        <div class="row"><span>Qwen2.5-1.5B</span><div class="track"><div class="rng" style="left:91%;width:6%"></div></div><span class="v">91–97 %</span></div>
+        <div class="row"><span>Llama-3.2-1B</span><div class="track"><div class="rng" style="left:69%;width:12%"></div></div><span class="v">69–81 %</span></div>
+        <div class="row"><span>Gemma-3-1B <small>δ 2</small></span><div class="track"><div class="rng alt" style="left:22%;width:12%"></div></div><span class="v">22–34 %</span></div>
+        <div class="row"><span>Gemma-3-1B <small>δ 3</small></span><div class="track"><div class="rng" style="left:92.75%;width:2%"></div></div><span class="v">15 / 16</span></div>
+      </div>
+      <div class="axis"><div></div><div><span>0 %</span><span>50 %</span><span>100 %</span></div><div></div></div>
+      <p class="cap small">Confident models like Gemma-3-1B leave little room to steer and need a stronger bias (δ 3, one
+        quantization, 16 prompts). At 512 tokens, 87 % of all watermarked answers are detected, and 78 % after 10 % of
+        their tokens were replaced. Desktop benchmark, CPU only. Tables and raw data:
         <a href="https://github.com/noplayeryt1511-lang/Stratum-Mark/blob/HEAD/docs/benchmark-desktop.md">benchmark report</a>.</p>
     </div>
   </section>
 
-  <section id="how">
-    <div class="wrap">
-      <h2>How it works</h2>
-      <p class="sub">KGW watermark (Kirchenbauer et al., 2023): a secret key splits the vocabulary into green and
-        red tokens at every position; generation slightly prefers green tokens; detection counts them.</p>
-      <div class="grid g3 steps">
-        <div class="card step">
-          <h3>Create a key</h3>
-          <p>A 256-bit secret with scheme, version and key id. It stays with you.</p>
-          <code>stratum-mark keygen --out key.json</code>
-        </div>
-        <div class="card step">
-          <h3>Serve with the watermark</h3>
-          <p>Start llama-server from our Docker image. Every completion is marked.</p>
-          <code>llama-server -m model.gguf --watermark-key key.json</code>
-        </div>
-        <div class="card step">
-          <h3>Detect and prove</h3>
-          <p>Check any text with the CLI or the API, and export an evidence report.</p>
-          <code>stratum-mark detect --key-file key.json ...</code>
-        </div>
-      </div>
-
-      <h3 style="margin:44px 0 14px">Honest limits</h3>
-      <div class="limits">
-        <div class="card"><h3>Short texts</h3><p>Below ~50 scored tokens the result is "insufficient". Reliable
-          detection starts at a few hundred tokens.</p></div>
-        <div class="card"><h3>Paraphrasing</h3><p>Light edits keep the mark (78 % detected with 10 % of tokens
-          replaced, 512 tokens). Rewriting by another model removes it.</p></div>
-        <div class="card"><h3>As far as technically feasible</h3><p>Art. 50(2) asks for marking "as far as
-          technically feasible". Stratum Mark documents what is measured, including its limits.</p></div>
-      </div>
-    </div>
-  </section>
-
-  <section id="pricing">
-    <div class="wrap">
-      <h2>Pricing</h2>
-      <p class="sub">The watermark and the detector are open source. Hosted services start with a small group of
-        founding customers.</p>
-      <div class="grid g3">
-        <div class="card price">
-          <span class="tag">Available</span>
-          <h3>Open source</h3>
-          <div class="amount">Self-hosted</div>
-          <p>Everything you need to mark and detect on your own infrastructure.</p>
-          <ul><li>llama.cpp sampler and llama-server image</li><li>Detection CLI</li><li>Evidence report generator</li></ul>
-        </div>
-        <div class="card price">
-          <span class="tag soon">Founding customer – coming soon</span>
-          <h3>Hosted detection</h3>
-          <div class="amount">EU-hosted API</div>
-          <p>Detection as a service for your keys, so auditors and partners can verify text.</p>
-          <ul><li>Keys encrypted at rest</li><li>No storage or logging of texts</li><li>Audit trail of detections</li></ul>
-        </div>
-        <div class="card price">
-          <span class="tag soon">Founding customer – coming soon</span>
-          <h3>Compliance evidence</h3>
-          <div class="amount">Per system</div>
-          <p>Measured detection and false-positive rates for your model and setup, documented.</p>
-          <ul><li>Benchmark on your model and quantization</li><li>Signed JSON + PDF report</li><li>Integration support</li></ul>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section id="waitlist">
-    <div class="wrap waitlist">
+  <section class="band" id="setup">
+    <div class="in two">
       <div>
-        <h2>Join the waitlist</h2>
-        <p class="sub">Get early access to hosted detection and compliance evidence, and founding-customer
-          terms.</p>
-        <p class="small">For now the form opens your email client with a prepared message. We use your address
-          only to contact you about Stratum Mark, and delete it on request. Details:
-          <a href="datenschutz.html">privacy policy</a>.</p>
+        <h2>Three commands on any machine with Docker.</h2>
+        <ul class="plain">
+          <li>The watermark runs inside llama.cpp's sampler. No text leaves your server to be marked.</li>
+          <li>OpenAI-compatible API, streaming and speculative decoding work as before.</li>
+          <li>Detection needs the key and the model's vocabulary, not the weights.</li>
+          <li>JSON and PDF evidence reports with model, quantization, key id, parameters and measured rates.</li>
+        </ul>
+      </div>
+      <pre class="term"><i># a key: 256-bit secret, scheme, version, key id</i>
+<b>stratum-mark keygen --out key.json</b>
+
+<i># llama-server with the watermark</i>
+<b>docker run -p 8080:8080 -v $PWD:/work \
+  ghcr.io/noplayeryt1511-lang/stratum-mark-server \
+  -m /work/model.gguf --watermark-key /work/key.json</b>
+
+<i># check any text</i>
+<b>stratum-mark detect --key-file key.json \
+  --model-gguf model.gguf --text answer.txt</b>
+
+verdict:   WATERMARKED
+z-score:   7.573  (threshold 4)
+tokens:    498 total, 321 scored, 139 green (43.3%)</pre>
+    </div>
+  </section>
+
+  <section class="band deep">
+    <div class="in">
+      <h2>What it does not do.</h2>
+      <div class="limits">
+        <div><h3>Short answers</h3><p>Below 50 scored tokens the detector says "insufficient" instead of guessing.
+          Reliable results start at a few hundred tokens.</p></div>
+        <div><h3>Paraphrasing</h3><p>Light edits keep the mark. Rewriting by another model, or replacing half of the
+          tokens, removes it.</p></div>
+        <div><h3>Ollama, for now</h3><p>Ollama samples in its own engine. Until there is an integration, serve your
+          Ollama GGUF files with the Stratum Mark server.</p></div>
+        <div><h3>Legal judgement</h3><p>Art. 50(2) asks for marking "as far as technically feasible". Stratum Mark
+          measures and documents; whether a deployment complies is a legal question.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="pricing">
+    <div class="in">
+      <h2>The watermark is free. Hosted services start with founding customers.</h2>
+      <div class="plans">
+        <div>
+          <div class="state">Available</div>
+          <h3>Open source</h3>
+          <p class="muted">Mark and detect on your own infrastructure.</p>
+          <ul><li>llama.cpp sampler and server image</li><li>Detection CLI</li><li>Evidence report generator</li></ul>
+        </div>
+        <div>
+          <div class="state soon">Founding customer – coming soon</div>
+          <h3>Hosted detection</h3>
+          <p class="muted">Let auditors and partners verify text without handing out your key.</p>
+          <ul><li>Hosted in the EU</li><li>Keys encrypted at rest</li><li>Texts neither stored nor logged</li></ul>
+        </div>
+        <div>
+          <div class="state soon">Founding customer – coming soon</div>
+          <h3>Compliance evidence</h3>
+          <p class="muted">Measured detection and false-positive rates for your model and setup.</p>
+          <ul><li>Benchmark on your model and quantization</li><li>Hash-sealed JSON and PDF report</li><li>Help with the integration</li></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band deep" id="waitlist">
+    <div class="in two">
+      <div>
+        <h2>Join the waitlist.</h2>
+        <p class="lead" style="margin-top:18px">Early access to hosted detection and compliance evidence, on
+          founding-customer terms.</p>
+        <p class="small">For now the form opens your email client with a prepared message. Your address is only used
+          to contact you about Stratum Mark and is deleted on request. See the <a href="datenschutz.html">privacy policy</a>.</p>
       </div>
       <!-- Set data-mailto to the waitlist address before publishing. -->
       <form id="waitlist-form" novalidate
@@ -189,42 +175,40 @@ key:              bench-public-v1 (kgw v1, gamma=0.25, delta=2.0, h=1)</pre>
             data-line-email="Email" data-line-company="Company" data-line-interest="Interest"
             data-line-consent="I agree that my details are used to contact me about Stratum Mark (privacy policy).">
         <label for="email">Work email</label>
-        <input id="email" name="email" type="email" autocomplete="email" required placeholder="you@company.eu">
-        <label for="company">Company <span style="color:var(--muted);font-weight:400">(optional)</span></label>
+        <input id="email" name="email" type="email" autocomplete="email" required>
+        <label for="company">Company (optional)</label>
         <input id="company" name="company" type="text" autocomplete="organization">
         <label for="interest">Interested in</label>
         <select id="interest" name="interest">
           <option>Hosted detection</option>
           <option>Compliance evidence</option>
-          <option>Self-hosting support</option>
-          <option>Just following the project</option>
+          <option>Help with self-hosting</option>
+          <option>Following the project</option>
         </select>
-        <label class="consent"><input type="checkbox" name="consent" required>
-          <span>I agree that my details are used to contact me about Stratum Mark. I can withdraw this at any
-            time. See the <a href="datenschutz.html">privacy policy</a>.</span></label>
-        <button class="btn primary" type="submit">Join the waitlist</button>
-        <p id="waitlist-done" class="small" hidden>Your email client should open now. If it does not, write to
-          the address in the <a href="impressum.html">imprint</a>.</p>
+        <label class="consent"><input type="checkbox" id="consent" name="consent" required>
+          <span>I agree that my details are used to contact me about Stratum Mark. I can withdraw this at any time.
+            See the <a href="datenschutz.html">privacy policy</a>.</span></label>
+        <button class="btn go" type="submit">Join the waitlist</button>
+        <p id="waitlist-done" class="small" hidden>Your email client should open now. If it does not, write to the
+          address in the <a href="impressum.html">imprint</a>.</p>
       </form>
     </div>
   </section>
 </main>
 
 <footer>
-  <div class="wrap">
-    <div>
-      <div class="disclaimer">Technical tool, not legal advice.</div>
-      <div>© 2026 Stratum Mark</div>
-    </div>
+  <div class="in">
+    <div>Technical tool, not legal advice. · © 2026 Stratum Mark</div>
     <nav aria-label="Legal">
-      <a href="impressum.html">Impressum / Imprint</a>
-      <a href="datenschutz.html">Datenschutz / Privacy</a>
+      <a href="impressum.html">Impressum</a>
+      <a href="datenschutz.html">Datenschutz</a>
       <a href="https://github.com/noplayeryt1511-lang/Stratum-Mark">GitHub</a>
-      <a href="de/" hreflang="de" lang="de">Deutsch</a>
     </nav>
   </div>
 </footer>
 
+<script src="assets/sample.js"></script>
+<script src="assets/app.js"></script>
 <script src="assets/waitlist.js"></script>
 </body>
 </html>
