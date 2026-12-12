@@ -30,7 +30,7 @@ Over 2,500 unmarked outputs (all models, quants, lengths), the bench key flagged
 
 To estimate the tail better, every unmarked text was also scored with 100 random keys. At 128 tokens
 and above, that gave 9 hits out of 147,600 tests: **6·10⁻⁵** (95 % CI about 3–12·10⁻⁵). The theoretical
-value at z ≥ 4 is 3.2·10⁻⁵. The null distribution of z is centred (mean −0.07 … 0.06, sd 0.97 … 1.03 per
+value at z ≥ 4 is 3.2·10⁻⁵. The null distribution of z is centred (mean −0.07 … 0.06, sd 0.98 … 1.03 per
 cell). The small excess in the far tail comes from the normal approximation at short lengths. An exact
 binomial test (the Python detector already reports it) closes that gap.
 
@@ -101,7 +101,7 @@ and would score lower still.
 
 ## 5. Cost: under 4 % speed, a measurable but moderate quality shift
 
-**Speed.** The sampler adds 0.35–0.55 ms per token, on top of the 0.1–0.2 ms that sampling costs
+**Speed.** The sampler adds 0.3–0.55 ms per token, on top of the 0.1–0.2 ms that sampling costs
 anyway. Relative to the time per token that is **0.4–3.6 %**: largest for the fastest model
 (Qwen-0.5B Q4_0 at 70 tok/s), negligible for F16. The trick is `skip_margin`: green membership is
 evaluated only for tokens that can still win after the bias (on average 0.15 % of the vocabulary for Gemma, up to 4 % for Llama).
@@ -112,7 +112,7 @@ evaluated only for tokens that can still win after the bias (on average 0.15 % o
 | model | Δ PPL (range over quants) |
 |---|---|
 | Gemma-3-1B | +0.5 … +11 % |
-| Llama-3.2-1B | +5 … +12 % (F16: see report) |
+| Llama-3.2-1B | +5 … +22 % |
 | Qwen2.5-0.5B | +14 … +38 % |
 | Qwen2.5-1.5B | +27 … +45 % |
 

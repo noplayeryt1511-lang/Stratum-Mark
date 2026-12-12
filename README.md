@@ -134,7 +134,33 @@ on the share of green tokens. More in [docs/architecture.md](docs/architecture.m
 
 ## Benchmark results
 
-<!-- BENCH_RESULTS -->
+Desktop, 4 models × 4 quantizations × 32 prompts, up to 512 tokens. Sampling: temp 0.7, top-k 40,
+top-p 0.95. γ 0.25, δ 2, h 1, z ≥ 4. Detection runs on re-tokenized text. Full write-up:
+[docs/benchmark-desktop.md](docs/benchmark-desktop.md); tables and CSVs:
+[bench/results/](bench/results/report_desktop.md).
+
+| | Qwen2.5-0.5B | Qwen2.5-1.5B | Llama-3.2-1B | Gemma-3-1B |
+|---|---|---|---|---|
+| detected at 256 tokens | 91–97 % | 91–97 % | 69–81 % | 22–34 % (δ 3: 15/16) |
+| detected at 512 tokens | 93–100 % | 96–100 % | 84–94 % | 59–78 % |
+| median z at 256, over quants | 7.9–8.3 | 7.2–8.2 | 4.5–5.3 | 2.9–3.5 |
+| sampler overhead per token | 1.1–3.6 % | 0.4–1.2 % | 0.6–1.2 % | 0.9–2.9 % |
+
+- **False positives:** 0 of 2,500 unmarked outputs with the right key. With 100 random keys per text,
+  9 of 147,600 tests at ≥ 128 tokens (6·10⁻⁵).
+- **Quantization independence:** Q4_0, Q4_K_M, Q8_0 and F16 give the same z within the spread between
+  prompts. A Q4 model on a phone is detected by the same rule as an F16 model on a server.
+- **Robustness (512 tokens, pooled):** 87 % without edits, 78 % with 10 %, 54 % with 25 % and 6 % with
+  50 % of tokens replaced.
+- **Length:** below 64 tokens almost nothing is attributable; the detector says `insufficient` under
+  50 scored tokens.
+- **δ is model-dependent:** confident models such as Gemma-3-1B need δ ≈ 3
+  ([bench/delta_sweep.py](bench/delta_sweep.py)).
+
+![detection by length](bench/results/tpr_by_length_desktop.png)
+
+Phones (Snapdragon 8 Elite, Dimensity 7300): `bench/android/run_device_bench.sh`. Results follow in
+`bench/results/report_<device>.md`.
 
 ## Status and limits
 
