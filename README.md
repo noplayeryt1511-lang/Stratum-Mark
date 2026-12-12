@@ -1,184 +1,197 @@
 # Stratum Mark
 
-Text watermarking and detection for **llama.cpp / GGUF and on-device LLMs on Android**, built for the
-labelling duty in EU AI Act Art. 50(2) (machine-readable marking of AI-generated text).
+**EU AI Act Art. 50(2) text watermarking for llama.cpp, llama-server and Ollama – mark, detect, prove.**
 
-vLLM and Hugging Face transformers already ship watermarking. llama.cpp and mobile inference do not
-(see ggml-org/llama.cpp#27688). Stratum Mark adds it there:
+[![build](https://github.com/noplayeryt1511-lang/Stratum-Mark/actions/workflows/build.yml/badge.svg)](https://github.com/noplayeryt1511-lang/Stratum-Mark/actions/workflows/build.yml)
+[![tests](https://github.com/noplayeryt1511-lang/Stratum-Mark/actions/workflows/tests.yml/badge.svg)](https://github.com/noplayeryt1511-lang/Stratum-Mark/actions/workflows/tests.yml)
+[![license](https://img.shields.io/badge/license-to%20be%20decided-lightgrey)](#license)
 
-- `core/`: the scheme in plain C (own SHA-256, HMAC, SipHash), with test vectors shared by C and Python
-- `llama-sampler/`: a `llama_sampler` for the llama.cpp chain API, and a patch for `llama-server`
-- `detector-py/`: `stratum-mark detect`, Python, bit-identical to the C core
-- `android/`: AAR with `StratumMark.generate()` / `detect()`, keys in the Android Keystore, Compose demo
-- `api/`: hosted detection (FastAPI, keys sealed at rest, no plaintext logging), Docker image
-- `evidence/`: compliance report as JSON + PDF
-- `bench/`: TPR, FPR, perplexity, speed and robustness across models, quantizations and devices
+Since 2 August 2026, Art. 50(2) of the EU AI Act requires providers of generative AI systems to mark
+generated text in a machine-readable, detectable way. vLLM and Hugging Face transformers already ship
+watermarking. llama.cpp, the engine behind most self-hosted LLMs, had nothing
+([ggml-org/llama.cpp#27688](https://github.com/ggml-org/llama.cpp/issues/27688)), and Stratum Mark closes
+that gap.
+
+| Integration | Status |
+|---|---|
+| llama.cpp sampler chain (`llama_sampler`) | ✅ available |
+| llama-server (patch + Docker image, OpenAI-compatible API) | ✅ available |
+| Ollama | 🚧 not yet: Ollama samples in its own engine. Until then, serve your Ollama GGUF files with the Stratum Mark llama-server image ([how](#ollama-models)) |
+| Detection CLI, evidence reports | ✅ available |
 
 > Technical tool, not legal advice.
 
-**Scheme V1 is KGW** (Kirchenbauer et al. 2023), implemented from the paper. Defaults: γ = 0.25,
-δ = 2.0, h = 1, threshold z ≥ 4. The green list depends only on the previous token ids and the key, so
-detection does not depend on the quantization the text was generated with. Every key, result and report
-carries `scheme`, `version` and `key_id`. Details: [docs/architecture.md](docs/architecture.md).
+## 5-minute quickstart
 
-## Quickstart (desktop)
+You need Docker and about 1 GB of disk space. Every command runs as your own user, so the files stay yours.
 
 ```sh
-git clone --recursive <this repo> && cd Stratum-Mark
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
-cmake --build build -j
-(cd build && ctest)                       # core + sampler tests
+mkdir stratum-demo && cd stratum-demo
+IMG=ghcr.io/noplayeryt1511-lang/stratum-mark-server:latest
+RUN="docker run --rm --user $(id -u):$(id -g) -v $PWD:/work"
 
-pip install -e detector-py
-stratum-mark keygen --out my_key.json --key-id prod-2026-01
+# 1. Create a watermark key (keep it secret: whoever holds it can detect and forge)
+$RUN $IMG stratum-mark keygen --out /work/key.json --key-id demo
 
-# generate with a watermark (any GGUF chat model)
-echo '{"id":"a","prompt":"Explain how a heat pump works."}' > p.jsonl
-build/llama-sampler/sm-generate -m model.gguf --key-file my_key.json --prompts p.jsonl -n 300 --out out.jsonl
-python3 -c "import json;print(json.loads(open('out.jsonl').readline())['text'])" > answer.txt
+# 2. Get a model (any GGUF chat model works)
+curl -L -o model.gguf \
+  https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf
 
-# detect (only the GGUF vocabulary is loaded, not the weights)
-stratum-mark detect --key-file my_key.json --model-gguf model.gguf --text answer.txt
+# 3. Start llama-server with the watermark (OpenAI-compatible API on :8080)
+docker run -d --name stratum --user $(id -u):$(id -g) -p 8080:8080 -v $PWD:/work:ro \
+  $IMG -m /work/model.gguf --watermark-key /work/key.json
+
+# 4. Generate text (wait a few seconds for the model to load)
+curl -s localhost:8080/v1/chat/completions -H 'content-type: application/json' \
+  -d '{"messages":[{"role":"user","content":"Explain how a heat pump works, in about 300 words."}]}' \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["choices"][0]["message"]["content"])' > answer.txt
+
+# 5. Detect
+$RUN $IMG stratum-mark detect --key-file /work/key.json --model-gguf /work/model.gguf --text /work/answer.txt
 ```
 
-Output (a real bench sample, Qwen2.5-0.5B Q4_K_M):
+<!-- QUICKSTART_OUTPUT -->
 
-```
-verdict:          WATERMARKED
-                  Watermark detected: the green-token rate is far above chance for this key.
-z-score:          12.905  (threshold 4)
-p-value:          2.111e-38  (exact binomial 3.440e-32)
-false-pos. rate:  3.167e-05 at z >= 4
-tokens:           326 total, 248 scored, 150 green (60.5%, expected 25% without watermark)
-key:              bench-public-v1 (kgw v1, gamma=0.25, delta=2.0, h=1)
-```
+Without the key, or for text that was not generated with it, the verdict is `NOT WATERMARKED`. Below 50
+scored tokens it is `INSUFFICIENT`.
 
-`--json` prints the same as JSON.
+The image is not published yet? Build it yourself (about 15 minutes):
+`git clone --recursive https://github.com/noplayeryt1511-lang/Stratum-Mark && cd Stratum-Mark &&
+docker build -f server/Dockerfile -t stratum-mark-server .`, then use `IMG=stratum-mark-server`.
 
-Below 50 scored tokens the verdict is `insufficient` ("nicht aussagekräftig"): the text is too short for
-a reliable statement.
+### Options
 
-### llama-server
+| Flag / environment variable | Meaning |
+|---|---|
+| `--watermark-key FILE` / `LLAMA_ARG_WATERMARK_KEY` | Key file. Every completion is watermarked. |
+| `--watermark-grammar` / `LLAMA_ARG_WATERMARK_GRAMMAR=1` | Also mark grammar- and JSON-schema-constrained output (off by default: forced tokens carry little signal). |
+| all other llama-server options | unchanged, e.g. `-c 8192`, `-ngl 99`, `--spec-type draft-simple -md draft.gguf` |
+
+Each response reports the watermark in `generation_settings.watermark` (scheme, version, key id,
+parameters, active). Speculative decoding keeps the mark.
+
+### Ollama models
+
+Ollama stores models as GGUF files. You can serve them with the watermark today:
 
 ```sh
-cd third_party/llama.cpp && git apply ../../llama-sampler/patches/0001-*.patch
-cmake -B build -DLLAMA_STRATUM_MARK=ON -DSTRATUM_MARK_DIR=$PWD/../..
-cmake --build build -j --target llama-server
-./build/bin/llama-server -m model.gguf --watermark-key ../../my_key.json
+ollama show --modelfile qwen2.5:1.5b | grep '^FROM'   # FROM /usr/share/ollama/.ollama/models/blobs/sha256-…
+docker run -d --user $(id -u):$(id -g) -p 8080:8080 -v $PWD:/work:ro \
+  -v /usr/share/ollama/.ollama/models/blobs:/blobs:ro \
+  $IMG -m /blobs/sha256-… --watermark-key /work/key.json
 ```
 
-Grammar-constrained output (JSON schema, `response_format`) stays unmarked unless you pass
-`--watermark-grammar`. Speculative decoding keeps the mark. See
-[llama-sampler/README.md](llama-sampler/README.md).
-
-### Android
-
-```kotlin
-val sm = StratumMark(context)
-sm.loadModel("/sdcard/Download/qwen2.5-1.5b-instruct-q4_k_m.gguf")
-val key = sm.keys.generate()                 // secret wrapped by a non-exportable Keystore key
-val out = sm.generate("Write a short product description.", key.keyId)
-val res = sm.detect(out.text)                // tries all stored keys (Bonferroni-corrected)
-```
-
-Build: `cd android && gradle :stratum-mark:assembleRelease :demo:assembleDebug` (SDK 35, NDK r27c).
-The AAR carries all seven ggml CPU variants (armv8.0 … armv9.2) and picks the best one at runtime. Phones
-without I8MM (e.g. Dimensity 7300) therefore do not crash, and Snapdragon 8 Elite gets the fast kernels.
-
-### Detection API
-
-```sh
-docker build -f api/Dockerfile -t stratum-mark-api .
-docker run -p 8080:8080 -e SM_MASTER_KEY=$(python3 -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())") \
-  -v $PWD/data:/data -v $PWD/tokenizers:/tokenizers:ro stratum-mark-api
-docker exec <container> stratum-mark-api-admin create-tenant acme      # prints the API key once
-
-curl -H "Authorization: Bearer smk_live_…" -X POST localhost:8080/v1/keys -d '{"key_id":"prod"}' -H 'content-type: application/json'
-curl -H "Authorization: Bearer smk_live_…" -X POST localhost:8080/v1/detect \
-     -H 'content-type: application/json' -d '{"text":"…","tokenizer":"qwen2.5-1.5b-instruct-q4_k_m"}'
-```
-
-Tokenizers are the GGUF files in the mounted `/tokenizers` directory. The name is the file name without
-`.gguf`; `GET /v1/tokenizers` lists them. Only the vocabulary is loaded, so a small quant is enough.
-
-Watermark secrets are sealed with XChaCha20-Poly1305 under the master key (SQLite; a KMS can take its
-place later). Customer texts are never logged or stored; the audit table keeps only an HMAC of the text.
-
-### Evidence report
-
-```sh
-pip install -e evidence
-stratum-mark-evidence --key-file my_key.json --model-gguf model.gguf \
-  --marked bench/results/raw/desktop/qwen2.5-1.5b/Q4_K_M/wm.jsonl \
-  --control bench/results/raw/desktop/qwen2.5-1.5b/Q4_K_M/plain.jsonl \
-  --operator "ACME GmbH" --system "Support assistant" --lang de --out report
-# -> report.json (hashed) + report.pdf; check later with --verify report.json
-```
-
-Samples from the benchmark data: [German](evidence/examples/beispiel_qwen2.5-1.5b_q4_k_m.pdf),
-[English](evidence/examples/example_qwen2.5-1.5b_q4_k_m.pdf).
-
-## Architecture
-
-```mermaid
-flowchart LR
-    core["core/ (C)<br/>HMAC · SipHash · KGW"] --> sampler["llama-sampler<br/>llama_sampler + server patch"]
-    core --> aar["android/ AAR<br/>JNI · Keystore"]
-    core -. "shared test vectors" .-> py["detector-py<br/>stratum-mark detect"]
-    sampler --> aar
-    py --> api["api/<br/>/v1/detect · /v1/keys"]
-    py --> ev["evidence/<br/>JSON + PDF"]
-    sampler --> bench["bench/"]
-```
-
-Generation biases the logits of the green tokens by δ inside the llama.cpp sampler chain, before
-top-k/top-p/temperature. Detection re-tokenizes the text with the model's vocabulary and runs a z-test
-on the share of green tokens. More in [docs/architecture.md](docs/architecture.md).
+The Stratum Mark server speaks the OpenAI API, so tools that use Ollama's OpenAI-compatible endpoint can
+point to it instead.
 
 ## Benchmark results
 
-Desktop, 4 models × 4 quantizations × 32 prompts, up to 512 tokens. Sampling: temp 0.7, top-k 40,
-top-p 0.95. γ 0.25, δ 2, h 1, z ≥ 4. Detection runs on re-tokenized text. Full write-up:
-[docs/benchmark-desktop.md](docs/benchmark-desktop.md); tables and CSVs:
-[bench/results/](bench/results/report_desktop.md).
+Desktop (4-core x86, CPU only); 4 models × 4 quantizations; 32 prompts, up to 512 tokens; temperature 0.7,
+top-k 40, top-p 0.95; γ 0.25, δ 2, h 1, threshold z ≥ 4. Detection runs on re-tokenized text, as a real
+detector sees it. All numbers are measured.
+[Full write-up](docs/benchmark-desktop.md) · [tables](bench/results/report_desktop.md) · [raw data](bench/results/raw/desktop).
 
 | | Qwen2.5-0.5B | Qwen2.5-1.5B | Llama-3.2-1B | Gemma-3-1B |
 |---|---|---|---|---|
+| detected at 128 tokens | 78–91 % | 66–84 % | 38–47 % | 6–9 % |
 | detected at 256 tokens | 91–97 % | 91–97 % | 69–81 % | 22–34 % (δ 3: 15/16) |
 | detected at 512 tokens | 93–100 % | 96–100 % | 84–94 % | 59–78 % |
-| median z at 256, over quants | 7.9–8.3 | 7.2–8.2 | 4.5–5.3 | 2.9–3.5 |
-| sampler overhead per token | 1.1–3.6 % | 0.4–1.2 % | 0.6–1.2 % | 0.9–2.9 % |
+| median z at 256 tokens, range over quants | 7.9–8.3 | 7.2–8.2 | 4.5–5.3 | 2.9–3.5 |
+| extra time per token | 1.1–3.6 % | 0.4–1.2 % | 0.6–1.2 % | 0.9–2.9 % |
 
-- **False positives:** 0 of 2,500 unmarked outputs with the right key. With 100 random keys per text,
-  9 of 147,600 tests at ≥ 128 tokens (6·10⁻⁵).
-- **Quantization independence:** Q4_0, Q4_K_M, Q8_0 and F16 give the same z within the spread between
-  prompts. A Q4 model on a phone is detected by the same rule as an F16 model on a server.
-- **Robustness (512 tokens, pooled):** 87 % without edits, 78 % with 10 %, 54 % with 25 % and 6 % with
-  50 % of tokens replaced.
-- **Length:** below 64 tokens almost nothing is attributable; the detector says `insufficient` under
-  50 scored tokens.
-- **δ is model-dependent:** confident models such as Gemma-3-1B need δ ≈ 3
-  ([bench/delta_sweep.py](bench/delta_sweep.py)).
+Ranges are over Q4_0, Q4_K_M, Q8_0 and F16 (Gemma: BF16).
 
-![detection by length](bench/results/tpr_by_length_desktop.png)
+- **False positives:** 0 of 2,500 unmarked outputs flagged with the right key. With 100 random keys per
+  text: 9 of 147,600 tests at ≥ 128 tokens (6·10⁻⁵; theory 3.2·10⁻⁵).
+- **Quantization does not matter.** The green list depends only on the key and the token ids. Q4_0 and
+  F16 give the same z within the spread between prompts.
+- **Robustness (512 tokens, all models):** 87 % detected unedited, 78 % with 10 %, 54 % with 25 % and 6 %
+  with 50 % of tokens replaced.
+- **δ depends on the model.** Confident models such as Gemma-3-1B need δ ≈ 3
+  ([delta sweep](bench/results/raw/desktop-sweeps/gemma-3-1b-it-Q4_0-delta/README.md)).
 
-Phones (Snapdragon 8 Elite, Dimensity 7300): `bench/android/run_device_bench.sh`. Results follow in
-`bench/results/report_<device>.md`.
+![Detection rate by length, per model and quantization](bench/results/tpr_by_length_desktop.png)
 
-## Status and limits
+![Median z-score at 256 tokens: watermarked vs unmarked, per quantization](bench/results/z_by_quant_desktop.png)
 
-- KGW is detectable after light editing. It is **not** robust to paraphrasing by another model.
-- Whoever holds the key can detect and also forge. Keep keys with the operator.
-- Detection needs the vocabulary of the generating model family. Texts from other tokenizers are scored
-  against the wrong token ids, and they then (correctly) come out as not watermarked.
-- Licensing of third-party components is still to be reviewed.
+## How it works
 
-## Tests
+Stratum Mark implements **KGW** (Kirchenbauer et al., *A Watermark for Large Language Models*, ICML 2023),
+written from the paper:
 
-| Component | Command |
+1. At every position, an HMAC of the secret key and the previous token id seeds a pseudo-random split of
+   the vocabulary: a fraction γ = 25 % of tokens is "green".
+2. During generation, a `llama_sampler` adds δ = 2 to the logits of green tokens, before top-k / top-p /
+   temperature. The text reads normally but contains more green tokens than chance.
+3. For detection, the text is re-tokenized with the model's vocabulary (the weights are not needed), the
+   green tokens are counted, and a z-test gives the verdict: z ≥ 4 means watermarked, which corresponds to a
+   false-positive rate of 3.2·10⁻⁵.
+
+Every key, result and report carries `scheme`, `version` and `key_id`, so further schemes can be added
+without breaking old evidence. Details, deviations from the paper and the threat model:
+[docs/architecture.md](docs/architecture.md).
+
+```mermaid
+flowchart LR
+    key["key.json<br/>(secret, γ, δ, h)"] --> srv["llama-server<br/>+ stratum-mark sampler"]
+    srv -->|watermarked text| user["users / apps"]
+    user -->|any text| det["stratum-mark detect<br/>CLI or API"]
+    key --> det
+    det --> ev["evidence report<br/>JSON + PDF"]
+```
+
+## Limits
+
+- **Short texts.** Below 50 scored tokens the detector answers `INSUFFICIENT` instead of guessing. Reliable
+  detection needs a few hundred tokens (see the table above).
+- **Paraphrasing.** Light edits keep the mark. Rewriting by another model, or replacing half of the tokens,
+  removes it. KGW is not built to survive deliberate removal.
+- **Low-entropy output.** Code, tables, JSON and very confident models leave little room to steer, so the
+  mark gets weaker there. Grammar-constrained output is unmarked by default.
+- **Key custody.** Whoever holds the key can detect and also forge. Keep keys with the operator.
+- **"As far as technically feasible."** Art. 50(2) requires marking as far as technically feasible.
+  Stratum Mark marks and documents what is measured, including these limits. Whether a deployment meets
+  the obligation is a legal assessment.
+
+## Hosted detection & compliance evidence
+
+Self-hosting is free and complete: the sampler, the image, the detection CLI and the report generator
+are all in this repository. For teams that want auditors and partners to verify text without handing them
+the key, or need documented measurements for their own model and setup, we are preparing:
+
+- **Hosted detection API** (EU-hosted, keys encrypted at rest, texts neither stored nor logged), see `api/`
+- **Compliance evidence** for your model and quantization: measured detection and false-positive rates as
+  a hash-sealed JSON + PDF report, see `evidence/` and the samples
+  ([de](evidence/examples/beispiel_qwen2.5-1.5b_q4_k_m.pdf), [en](evidence/examples/example_qwen2.5-1.5b_q4_k_m.pdf))
+
+→ **[stratum-mark landing page & waitlist](https://noplayeryt1511-lang.github.io/Stratum-Mark/)**
+
+## Build from source
+
+```sh
+git clone --recursive https://github.com/noplayeryt1511-lang/Stratum-Mark && cd Stratum-Mark
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON && cmake --build build -j
+(cd build && ctest)
+pip install -e detector-py -e evidence -e api && pytest detector-py/tests evidence/tests api/tests
+```
+
+| Directory | Contents |
 |---|---|
-| core, sampler | `cd build && ctest` |
-| detector-py (incl. C ↔ Python cross-check) | `pytest detector-py/tests` |
-| api | `pytest api/tests` |
-| evidence | `pytest evidence/tests` |
-| Android | `cd android && gradle :stratum-mark:testDebugUnitTest` |
+| `core/` | KGW in plain C: own SHA-256, HMAC, SipHash; test vectors shared with Python |
+| `llama-sampler/` | `llama_sampler` for the chain API, llama-server patch, `sm-generate` ([README](llama-sampler/README.md)) |
+| `server/` | Docker image: patched llama-server + `stratum-mark` CLI |
+| `detector-py/` | `stratum-mark` CLI and Python library (bit-identical to the C core) |
+| `api/` | Detection API (FastAPI, XChaCha20-Poly1305 sealed keys, Docker) |
+| `evidence/` | Evidence reports, JSON + PDF |
+| `bench/` | Benchmark harness, results and plots |
+| `android/` | On-device AAR and demo app (paused) |
+| `docs/` | Architecture, benchmark write-up, landing page (`docs/site/`) |
+
+## License
+
+To be decided. Until a license file is added, all rights are reserved.
+
+---
+
+*Technical tool, not legal advice. Stratum Mark documents the technical marking and detectability of
+AI-generated text; it does not assess legal compliance.*
