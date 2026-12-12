@@ -208,6 +208,7 @@ def plot_all(rows, summ, out: pathlib.Path, device: str):
     # 16-bit variants share the 4th slot
     qcolor = {q: SERIES[min(quant_key(q), 3)] for q in quants}
     qmark = {q: MARKERS[min(quant_key(q), 3)] for q in quants}
+    qlabel = lambda q: "F16 / BF16" if quant_key(q) >= 3 else q  # noqa: E731
 
     # 1) TPR vs length per model, one line per quant (+ FPR line)
     fig, axes = plt.subplots(1, len(models), figsize=(3.2 * len(models), 3.0), sharey=True, squeeze=False)
@@ -216,7 +217,7 @@ def plot_all(rows, summ, out: pathlib.Path, device: str):
             pts = sorted((r["length"], r["rate"]) for r in rows
                          if r["model"] == m and r["quant"] == q and r["condition"] == "wm" and r["n"] > 0)
             if pts:
-                ax.plot(*zip(*pts), color=qcolor[q], marker=qmark[q], markersize=4, linewidth=2, label=q)
+                ax.plot(*zip(*pts), color=qcolor[q], marker=qmark[q], markersize=4, linewidth=2, label=qlabel(q))
         fp = sorted((r["length"], r["rate"]) for r in rows
                     if r["model"] == m and r["condition"] == "plain_same_key" and r["n"] > 0)
         if fp:
@@ -232,7 +233,13 @@ def plot_all(rows, summ, out: pathlib.Path, device: str):
         ax.set_xlabel("generated tokens", color=TEXT2, fontsize=8)
         style(ax)
     axes[0][0].set_ylabel(f"detection rate (z ≥ {Z_THR:g})", color=TEXT2, fontsize=8)
-    h, lab = axes[0][0].get_legend_handles_labels()
+    seen = {}
+    for a_ in axes[0]:
+        for h_, l_ in zip(*a_.get_legend_handles_labels()):
+            seen.setdefault(l_, h_)
+    lab = [l_ for l_ in seen if l_.startswith("FPR")]
+    lab = [l_ for l_ in seen if not l_.startswith("FPR")] + lab
+    h = [seen[l_] for l_ in lab]
     fig.legend(h, lab, loc="lower center", ncol=len(lab), frameon=False, fontsize=8, labelcolor=TEXT)
     fig.tight_layout(rect=(0, 0.1, 1, 1))
     fig.savefig(out / f"tpr_by_length_{device}.png", dpi=200)
@@ -241,9 +248,10 @@ def plot_all(rows, summ, out: pathlib.Path, device: str):
     # 2) z-score at L=256, per model and quant (marked vs unmarked) - quantisation independence
     L0 = 256
     fig, ax = plt.subplots(figsize=(max(6, 1.3 * len(models) * len(quants) / 2), 3.2))
-    xs, labels = [], []
+    xs, labels, groups = [], [], []
     x = 0
     for m in models:
+        x_first = x
         for q in quants:
             cell = {r["condition"]: r for r in rows if r["model"] == m and r["quant"] == q and r["length"] == L0}
             if "wm" not in cell or cell["wm"]["n"] == 0:
@@ -253,12 +261,16 @@ def plot_all(rows, summ, out: pathlib.Path, device: str):
             ax.scatter([x], [cell["plain_same_key"]["z_median"]], color=TEXT2, marker=qmark[q], s=24, zorder=3,
                        facecolors="none")
             xs.append(x)
-            labels.append(f"{m}\n{q}")
+            labels.append(q)
             x += 1
+        if x > x_first:
+            groups.append(((x_first + x - 1) / 2, m))
         x += 0.6
     ax.axhline(Z_THR, color=TEXT2, linestyle="--", linewidth=1)
     ax.text(xs[-1] + 0.4 if xs else 0, Z_THR, f" z = {Z_THR:g}", color=TEXT2, fontsize=7, va="bottom")
-    ax.set_xticks(xs, labels, fontsize=6.5, rotation=0)
+    ax.set_xticks(xs, labels, fontsize=7, rotation=0)
+    for gx, m in groups:  # model name once per group, below the quant labels
+        ax.text(gx, -0.16, m, transform=ax.get_xaxis_transform(), ha="center", va="top", color=TEXT, fontsize=8)
     ax.set_ylabel(f"median z-score at {L0} tokens", color=TEXT2, fontsize=8)
     ax.set_title("Filled: watermarked. Hollow: unmarked text, same prompts.", color=TEXT2, fontsize=8, loc="left")
     style(ax)
