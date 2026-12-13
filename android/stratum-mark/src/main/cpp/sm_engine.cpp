@@ -240,6 +240,7 @@ int sm_engine_start(sm_engine *e, const char *prompt, const sm_gen_params *gp) {
         wp.kgw = e->kp;
         llama_sampler *wm = stratum_mark_sampler_init(e->secret.data(), e->secret.size(), &wp);
         if (!wm) return -2;
+        stratum_mark_sampler_set_vocab(wm, e->vocab);
         llama_sampler_chain_add(e->chain, wm);
         e->stats.watermarked = true;
     }

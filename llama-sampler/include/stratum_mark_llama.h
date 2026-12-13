@@ -52,6 +52,13 @@ SM_API struct llama_sampler * stratum_mark_sampler_init(
         const uint8_t * secret, size_t secret_len,
         const stratum_mark_sampler_params * params);
 
+/* Tell the sampler which tokens are special (end-of-generation and control tokens).
+   Their probability is then left as it would be without the watermark: they never
+   appear in detected text, and biasing them would make the model stop later and
+   start tool calls less often. Call it once after init; recommended for every
+   integration. Detection is unchanged. Returns false if smpl is not ours. */
+SM_API bool stratum_mark_sampler_set_vocab(struct llama_sampler * smpl, const struct llama_vocab * vocab);
+
 /* true if smpl is a Stratum Mark sampler */
 SM_API bool stratum_mark_sampler_is(const struct llama_sampler * smpl);
 

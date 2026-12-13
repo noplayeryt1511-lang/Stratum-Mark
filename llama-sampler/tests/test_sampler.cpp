@@ -2,6 +2,7 @@
 // of the tokenizer shim (vocab-only GGUF from llama.cpp/models).
 #include "stratum_mark_llama.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -173,9 +174,81 @@ static void test_tokenizer(const char * path) {
     smt_vocab_free(v);
 }
 
+static double softmax_p(const std::vector<llama_token_data> & cur, llama_token id) {
+    float mx = -INFINITY;
+    for (const auto & d : cur) mx = std::max(mx, d.logit);
+    double z = 0.0, pi = 0.0;
+    for (const auto & d : cur) {
+        const double e = std::exp((double) (d.logit - mx));
+        z += e;
+        if (d.id == id) pi = e;
+    }
+    return pi / z;
+}
+
+// End-of-generation and control tokens keep the probability they would have without the watermark.
+static void test_special_tokens(const char * path) {
+    llama_model_params mp = llama_model_default_params();
+    mp.vocab_only = true;
+    llama_model * model = llama_model_load_from_file(path, mp);
+    CHECK(model != nullptr, "load %s", path);
+    if (!model) return;
+    const llama_vocab * vocab = llama_model_get_vocab(model);
+    const int32_t nv = llama_vocab_n_tokens(vocab);
+    const llama_token eos = llama_vocab_eos(vocab);
+    CHECK(eos >= 0 && llama_vocab_is_eog(vocab, eos), "eos");
+
+    stratum_mark_sampler_params p = stratum_mark_sampler_default_params();
+    const uint32_t thr = sm_kgw_threshold(p.kgw.gamma);
+    std::mt19937 rng(3);
+    std::normal_distribution<float> nd(0.0f, 2.0f);
+    int checked = 0;
+    for (int32_t prev = 100; prev < 400 && checked < 40; prev++) {
+        uint8_t sk[16];
+        int32_t ctx[1] = {prev};
+        sm_kgw_context_key(KEY, sizeof KEY, ctx, 1, sk);
+        const bool eos_green = sm_kgw_is_green(sk, eos, thr);
+        std::vector<llama_token_data> base(nv);
+        for (int32_t v = 0; v < nv; v++) base[v] = {v, nd(rng), 0.0f};
+        base[eos].logit = 6.0f;   // the model wants to stop with some probability
+        const double p0 = softmax_p(base, eos);
+
+        for (int keep = 0; keep < 2; keep++) {
+            llama_sampler * s = stratum_mark_sampler_init(KEY, sizeof KEY, &p);
+            if (keep) CHECK(stratum_mark_sampler_set_vocab(s, vocab), "set_vocab");
+            llama_sampler_accept(s, prev);
+            std::vector<llama_token_data> cur = base;
+            llama_token_data_array arr = {cur.data(), cur.size(), -1, false};
+            llama_sampler_apply(s, &arr);
+            const double p1 = softmax_p(cur, eos);
+            if (keep) {
+                CHECK(std::fabs(p1 / p0 - 1.0) < 1e-4, "eos prob changed: %.6f -> %.6f", p0, p1);
+                // normal tokens are still biased exactly as before
+                int bad = 0;
+                float mx = -INFINITY;
+                for (const auto & d : base) mx = std::max(mx, d.logit);
+                for (int32_t v = 0; v < 2000; v++) {
+                    if (v == eos || llama_vocab_is_control(vocab, v)) continue;
+                    const float want = base[v].logit + (sm_kgw_is_green(sk, v, thr) ? p.kgw.delta : 0.0f);
+                    if (base[v].logit >= mx - p.kgw.delta - p.skip_margin && cur[v].logit != want) bad++;
+                }
+                CHECK(bad == 0, "%d text tokens with wrong bias", bad);
+            } else if (!eos_green) {
+                CHECK(p1 < p0 * 0.6, "red eos should lose probability without set_vocab: %.4f -> %.4f", p0, p1);
+            }
+            llama_sampler_free(s);
+        }
+        checked++;
+    }
+    CHECK(!stratum_mark_sampler_set_vocab(nullptr, vocab), "set_vocab on null");
+    std::printf("special tokens ok: %d contexts, eos=%d\n", checked, eos);
+    llama_model_free(model);
+}
+
 int main(int argc, char ** argv) {
     if (argc == 3 && std::strcmp(argv[1], "--vocab") == 0) {
         test_tokenizer(argv[2]);
+        test_special_tokens(argv[2]);
     } else {
         test_bias_exact();
         test_disabled_and_clone();

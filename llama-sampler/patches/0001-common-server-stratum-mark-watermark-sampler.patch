@@ -89,7 +89,7 @@ index 6f13389fd..b320e3918 100644
      std::string print() const;
  };
 diff --git a/common/sampling.cpp b/common/sampling.cpp
-index 078bfd984..b0ad6adfe 100644
+index 078bfd984..c457b80d2 100644
 --- a/common/sampling.cpp
 +++ b/common/sampling.cpp
 @@ -16,6 +16,10 @@
@@ -103,7 +103,7 @@ index 078bfd984..b0ad6adfe 100644
  // the ring buffer works similarly to std::deque, but with a fixed capacity
  // TODO: deduplicate with llama-impl.h
  template<typename T>
-@@ -349,6 +353,31 @@ struct common_sampler * common_sampler_init(
+@@ -349,6 +353,32 @@ struct common_sampler * common_sampler_init(
          }
      }
  
@@ -123,6 +123,7 @@ index 078bfd984..b0ad6adfe 100644
 +            if (!wm) {
 +                throw std::invalid_argument("invalid watermark parameters");
 +            }
++            stratum_mark_sampler_set_vocab(wm, vocab);   // end-of-generation / control tokens keep their probability
 +            samplers.push_back(wm);
 +            if (params.backend_sampling) {
 +                LOG_WRN("%s: backend sampling is not compatible with the watermark sampler, disabling\n", __func__);
