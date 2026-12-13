@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Stratum Mark</title>
-<meta name="description" content="Open-source text watermarking for llama.cpp and llama-server under EU AI Act Art. 50(2): mark generated text, detect it, and document it.">
+<meta name="description" content="Open-source text watermarking for llama.cpp, llama-server and Ollama under EU AI Act Art. 50(2): mark generated text, detect it, and document it.">
 <link rel="alternate" hreflang="de" href="de/">
 <link rel="alternate" hreflang="en" href="./">
 <link rel="preload" href="assets/fonts/inter-tight-latin-300-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -30,10 +30,10 @@
   <section class="band">
     <div class="in hero">
       <div>
-        <h1>Mark the text your llama-server writes, and detect it again later.</h1>
+        <h1>Mark the text your llama-server or Ollama writes, and detect it again later.</h1>
         <p class="lead">Since 2 August 2026, Art. 50(2) of the EU AI Act requires AI-generated text to be marked
           in a machine-readable way. vLLM and transformers have watermarking built in, llama.cpp did not.
-          Stratum Mark adds it: an open-source watermark for llama.cpp and llama-server, a detector, and
+          Stratum Mark adds it: an open-source watermark for llama.cpp, llama-server and Ollama, a detector, and
           evidence reports for audits.</p>
         <div class="ctas">
           <a class="btn go" href="#waitlist">Join the waitlist</a>
@@ -94,8 +94,10 @@
         <ul class="plain">
           <li>The watermark runs inside llama.cpp's sampler. No text leaves your server to be marked.</li>
           <li>OpenAI-compatible API, streaming and speculative decoding work as before.</li>
+          <li>Ollama 0.40: a drop-in image with the same port, volume and models.</li>
           <li>Detection needs the key and the model's vocabulary, not the weights.</li>
-          <li>JSON and PDF evidence reports with model, quantization, key id, parameters and measured rates.</li>
+          <li>JSON and PDF evidence reports with model, quantization, key id, parameters and measured rates,
+            from one command against your running deployment.</li>
         </ul>
       </div>
       <pre class="term"><i># a key: 256-bit secret, scheme, version, key id</i>
@@ -124,8 +126,8 @@ tokens:    498 total, 321 scored, 139 green (43.3%)</pre>
           Reliable results start at a few hundred tokens.</p></div>
         <div><h3>Paraphrasing</h3><p>Light edits keep the mark. Rewriting by another model, or replacing half of the
           tokens, removes it.</p></div>
-        <div><h3>Ollama, for now</h3><p>Ollama samples in its own engine. Until there is an integration, serve your
-          Ollama GGUF files with the Stratum Mark server.</p></div>
+        <div><h3>Structured output</h3><p>Answers forced into JSON or a schema stay unmarked by default: forced
+          tokens carry little signal. One switch marks them anyway.</p></div>
         <div><h3>Legal judgement</h3><p>Art. 50(2) asks for marking "as far as technically feasible". Stratum Mark
           measures and documents; whether a deployment complies is a legal question.</p></div>
       </div>

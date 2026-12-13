@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Stratum Mark</title>
-<meta name="description" content="Open-Source-Text-Wasserzeichen für llama.cpp und llama-server nach EU AI Act Art. 50 Abs. 2: erzeugten Text markieren, erkennen und dokumentieren.">
+<meta name="description" content="Open-Source-Text-Wasserzeichen für llama.cpp, llama-server und Ollama nach EU AI Act Art. 50 Abs. 2: erzeugten Text markieren, erkennen und dokumentieren.">
 <link rel="alternate" hreflang="en" href="../">
 <link rel="alternate" hreflang="de" href="./">
 <link rel="preload" href="../assets/fonts/inter-tight-latin-300-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -30,10 +30,10 @@
   <section class="band">
     <div class="in hero">
       <div>
-        <h1>Markieren Sie, was Ihr llama-server schreibt, und erkennen Sie es später wieder.</h1>
+        <h1>Markieren Sie, was Ihr llama-server oder Ollama schreibt, und erkennen Sie es später wieder.</h1>
         <p class="lead">Seit dem 2. August 2026 verlangt Art. 50 Abs. 2 des EU AI Act, dass KI-generierter Text
           maschinenlesbar gekennzeichnet ist. vLLM und transformers haben Wasserzeichen eingebaut, llama.cpp
-          bisher nicht. Stratum Mark ergänzt das: ein Open-Source-Wasserzeichen für llama.cpp und llama-server,
+          bisher nicht. Stratum Mark ergänzt das: ein Open-Source-Wasserzeichen für llama.cpp, llama-server und Ollama,
           eine Erkennung und Nachweisberichte für Prüfungen.</p>
         <div class="ctas">
           <a class="btn go" href="#waitlist">Auf die Warteliste</a>
@@ -94,8 +94,10 @@
         <ul class="plain">
           <li>Das Wasserzeichen entsteht im Sampler von llama.cpp. Kein Text verlässt Ihren Server, um markiert zu werden.</li>
           <li>OpenAI-kompatible API, Streaming und spekulatives Decoding funktionieren wie bisher.</li>
+          <li>Ollama 0.40: ein Image zum direkten Austausch, mit gleichem Port, Volume und Modellen.</li>
           <li>Die Erkennung braucht den Schlüssel und das Vokabular des Modells, nicht die Gewichte.</li>
-          <li>Nachweisberichte als JSON und PDF mit Modell, Quantisierung, Schlüssel-ID, Parametern und gemessenen Raten.</li>
+          <li>Nachweisberichte als JSON und PDF mit Modell, Quantisierung, Schlüssel-ID, Parametern und gemessenen Raten,
+            mit einem Befehl gegen Ihr laufendes System.</li>
         </ul>
       </div>
       <pre class="term"><i># Schlüssel: 256-Bit-Geheimnis, Verfahren, Version, Schlüssel-ID</i>
@@ -124,8 +126,8 @@ tokens:    498 total, 321 scored, 139 green (43.3%)</pre>
           raten. Verlässlich wird es ab einigen hundert Tokens.</p></div>
         <div><h3>Umformulieren</h3><p>Leichte Bearbeitung übersteht das Zeichen. Eine Umformulierung durch ein anderes
           Modell oder das Ersetzen der Hälfte der Tokens entfernt es.</p></div>
-        <div><h3>Ollama, vorerst</h3><p>Ollama sampelt in einer eigenen Engine. Bis es eine Integration gibt, lassen sich
-          die GGUF-Dateien aus Ollama mit dem Stratum-Mark-Server betreiben.</p></div>
+        <div><h3>Strukturierte Ausgaben</h3><p>Antworten, die in JSON oder ein Schema gezwungen werden, bleiben
+          standardmäßig unmarkiert: Erzwungene Tokens tragen kaum Signal. Ein Schalter markiert sie trotzdem.</p></div>
         <div><h3>Rechtliche Bewertung</h3><p>Art. 50 Abs. 2 verlangt eine Kennzeichnung, soweit technisch möglich.
           Stratum Mark misst und dokumentiert; ob ein Einsatz die Pflicht erfüllt, ist eine Rechtsfrage.</p></div>
       </div>
