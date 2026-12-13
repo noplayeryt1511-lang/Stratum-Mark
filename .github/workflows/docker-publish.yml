@@ -1,6 +1,7 @@
-name: publish server image
+name: publish images
 
-# Pushes ghcr.io/<owner>/stratum-mark-server on every push to main and on version tags.
+# Pushes ghcr.io/<owner>/stratum-mark-server and ghcr.io/<owner>/stratum-mark-ollama
+# on every push to main and on version tags.
 on:
   push:
     branches: [main]
@@ -30,7 +31,7 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/stratum-mark-server
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=ref,event=tag
             type=sha,format=short
       - uses: docker/build-push-action@v6
@@ -43,3 +44,34 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  publish-ollama:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space for the Ollama base image
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/stratum-mark-ollama
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=ref,event=tag
+            type=sha,format=short
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ollama/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=ollama
+          cache-to: type=gha,mode=max,scope=ollama
