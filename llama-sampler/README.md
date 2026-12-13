@@ -1,9 +1,39 @@
-# llama-sampler: KGW watermark for llama.cpp
+# llama-sampler: watermark samplers for llama.cpp
 
-A `llama_sampler` for the llama.cpp Chain API (`llama_sampler_i`). It adds `delta` to the
-logits of green-list tokens. Tested against llama.cpp `305f2a1`, which `third_party/llama.cpp` pins.
+Two `llama_sampler`s for the llama.cpp Chain API (`llama_sampler_i`), one per scheme:
 
-## Use from C/C++
+- `stratum-mark-gumbel` (scheme `gumbel`, default for new keys): distortion-free. It replaces `dist`
+  at the end of the chain and picks the token by keyed Gumbel-max.
+- `stratum-mark` (scheme `kgw`): adds `delta` to the logits of green-list tokens.
+
+Tested against llama.cpp `305f2a1`, which `third_party/llama.cpp` pins. How the schemes work:
+[docs/architecture.md](../docs/architecture.md).
+
+## Use from C/C++: gumbel
+
+```c
+#include "stratum_mark_llama.h"
+
+stratum_mark_gumbel_sampler_params gp = stratum_mark_gumbel_sampler_default_params(); // alpha .1, h 3
+gp.seed = seed;  // RNG for key routing and for repeated contexts
+llama_sampler * chain = llama_sampler_chain_init(llama_sampler_chain_default_params());
+llama_sampler_chain_add(chain, llama_sampler_init_top_k(40));
+llama_sampler_chain_add(chain, llama_sampler_init_top_p(0.95f, 1));
+llama_sampler_chain_add(chain, llama_sampler_init_temp(0.7f));
+llama_sampler_chain_add(chain, stratum_mark_gumbel_sampler_init(secret, secret_len, &gp)); // LAST, instead of dist
+
+for (llama_token t : prompt_tokens) llama_sampler_accept(chain, t); // context for the first tokens
+```
+
+- **Order:** last in the chain, in place of `llama_sampler_init_dist`. It selects from whatever
+  distribution the samplers before it leave, so top-k, top-p, min-p, temperature, penalties and grammar
+  all work as usual and are not distorted.
+- **Not markable:** greedy (temperature 0), mirostat and adaptive-p select the token themselves. With
+  those the output stays unmarked; the llama-server patch logs a warning.
+- **Stats:** `stratum_mark_sampler_get_stats` reports marked steps, steps on the second key
+  (`n_key2`, about alpha) and repeated contexts sampled unmarked (`n_repeat_plain`).
+
+## Use from C/C++: kgw
 
 ```c
 #include "stratum_mark_llama.h"
@@ -47,13 +77,14 @@ cmake --build build --target llama-server
 ./build/bin/llama-server -m model.gguf --watermark-key key.json [--watermark-grammar]
 ```
 
-- `--watermark-key FILE` loads a key file written by `stratum-mark keygen` (scheme `kgw` v1). Every
-  completion is marked.
+- `--watermark-key FILE` loads a key file written by `stratum-mark keygen` (scheme `gumbel` v1 or
+  `kgw` v1). Every completion is marked.
 - `generation_settings.watermark` in `/completion` responses reports `scheme`, `version`, `key_id`,
   the parameters and `active`.
 - **Grammar / JSON schema / `response_format`:** these requests stay **unmarked** by default
   (`active: false`). Constrained output has little entropy, so the mark is weak. KGW also moves
-  probability toward green tokens that the grammar may have restricted. Use `--watermark-grammar` to mark
+  probability toward green tokens that the grammar may have restricted (Gumbel does not distort the
+  distribution, but the signal is just as weak). Use `--watermark-grammar` to mark
   them anyway: it works, but z-scores are lower (JSON test: z 3.9 at 63 scored tokens).
 - **Speculative decoding:** works without changes. In both verification paths
   (`common_sampler_sample_and_accept_n` and `_rejection`), every token is either sampled from the
@@ -74,9 +105,12 @@ Desktop tool for tests and benchmarks:
 build/llama-sampler/sm-generate -m model.gguf --key-file key.json --prompts bench/prompts/prompts_en.jsonl -n 256 --out wm.jsonl
 build/llama-sampler/sm-generate -m model.gguf --no-watermark  --prompts ... --out plain.jsonl
 build/llama-sampler/sm-generate -m oracle.gguf --ppl wm.jsonl --out ppl.jsonl   # perplexity of the output
+build/llama-sampler/sm-generate -m model.gguf --token-probs texts.jsonl --out probs.jsonl # p at T=1, for weighted detection
 ```
 
-## Results (phase 3, desktop, Qwen2.5-0.5B-Instruct Q4_0, temp 0.7, top-k 40, top-p 0.95, up to 200 tokens)
+The scheme comes from the key file; `--alpha` overrides alpha for a gumbel key.
+
+## Results, kgw (phase 3, desktop, Qwen2.5-0.5B-Instruct Q4_0, temp 0.7, top-k 40, top-p 0.95, up to 200 tokens)
 
 | | detected | z (min / median / max) |
 |---|---|---|

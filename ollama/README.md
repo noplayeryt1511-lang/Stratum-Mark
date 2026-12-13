@@ -35,6 +35,12 @@ curl -s localhost:11434/api/generate \
 docker exec -i ollama stratum-mark detect --key-file /keys/key.json --ollama-model qwen2.5:1.5b --text - < answer.txt
 ```
 
+`keygen` writes a `gumbel` key by default (distortion-free, see
+[architecture](../docs/architecture.md)); `keygen --scheme kgw` writes a KGW key. Both work in this image.
+A gumbel key cannot mark requests with `temperature: 0` (greedy) or mirostat; those answers stay unmarked
+and the runner logs a warning. Ollama's default temperature (0.8) is fine. `stratum-mark detect --weighted`
+uses the model's probabilities to raise z for gumbel keys (needs the GGUF weights, a few seconds on CPU).
+
 GPU: add `--gpus=all` as with the official image. The GPU backends are Ollama's own; the watermark runs in
 the sampler on the CPU side. (Tested here on CPU only.)
 
