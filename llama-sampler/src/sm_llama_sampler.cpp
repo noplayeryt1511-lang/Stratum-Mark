@@ -4,7 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
-#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -25,12 +25,15 @@ struct sm_sampler_ctx {
     // the watermark, see sm_apply. Empty until stratum_mark_sampler_set_vocab().
     std::vector<uint8_t>         special;
     std::vector<std::pair<size_t, float>> special_seen;   // scratch: (index in cur_p, original logit)
-    // (context, token) pairs already generated in this sequence. The detector counts each pair
-    // once, so biasing a pair again adds no signal; it only rewards repetition loops whose
-    // transitions happen to be green. Recording starts at the first apply(), so prompt
-    // tokens (accepted before generation) do not count.
+    std::vector<size_t>          live;                     // scratch: indices with logit >= cutoff
+    // Contexts that already led to a generated token in this sequence. When a context comes
+    // back, that step is sampled from the model's own distribution (no bias for any token):
+    // biasing it again would reward repetition loops whose transitions are green, and removing
+    // the bias only from the tokens chosen before would push the model away from repeating
+    // itself where it naturally would. Recording starts at the first apply(), so prompt tokens
+    // (accepted before generation) do not count.
     bool                         generating;
-    std::unordered_map<uint64_t, std::vector<int32_t>> seen;
+    std::unordered_set<uint64_t> seen;
 };
 
 uint64_t ctx_hash(const int32_t * ctx, uint32_t h) {
@@ -61,10 +64,7 @@ void sm_accept(llama_sampler * smpl, llama_token token) {
     if (c->generating && c->n_accepted >= h && !c->params.bias_repeats) {
         int32_t ctx[SM_KGW_MAX_H];
         current_ctx(c, ctx);
-        auto & v = c->seen[ctx_hash(ctx, h)];
-        if (std::find(v.begin(), v.end(), token) == v.end()) {
-            v.push_back(token);
-        }
+        c->seen.insert(ctx_hash(ctx, h));
     }
     c->ring[c->ring_pos] = token;
     c->ring_pos = (c->ring_pos + 1) % h;
@@ -87,6 +87,10 @@ void sm_apply(llama_sampler * smpl, llama_token_data_array * cur_p) {
     }
     int32_t ctx[SM_KGW_MAX_H];
     current_ctx(c, ctx);
+    if (!c->params.bias_repeats && c->seen.count(ctx_hash(ctx, h))) {
+        c->stats.n_repeat_unbiased++;   // see sm_sampler_ctx::seen
+        return;
+    }
     uint8_t sk[16];
     sm_kgw_context_key(c->secret.data(), c->secret.size(), ctx, h, sk);
 
@@ -104,9 +108,11 @@ void sm_apply(llama_sampler * smpl, llama_token_data_array * cur_p) {
     // end-of-generation token loses e^delta against every green token and the model stops
     // later or not at all. Instead each special token gets the factor by which the bias
     // scaled the mass of all other tokens, which keeps its probability exactly as without
-    // the watermark (up to the skip_margin tail, < e^-skip_margin).
+    // the watermark (up to the skip_margin tail, < e^-skip_margin). Only tokens above the
+    // cutoff can be biased, so the mass is summed over those alone.
     double mass_before = 0.0;
     c->special_seen.clear();
+    c->live.clear();
     if (keep_special) {
         const size_t nv = c->special.size();
         for (size_t i = 0; i < cur_p->size; i++) {
@@ -115,6 +121,7 @@ void sm_apply(llama_sampler * smpl, llama_token_data_array * cur_p) {
             if (id >= 0 && (size_t) id < nv && c->special[id]) {
                 c->special_seen.emplace_back(i, l);
             } else if (l >= cutoff) {
+                c->live.push_back(i);
                 mass_before += std::exp((double) (l - mx));
             }
         }
@@ -124,40 +131,10 @@ void sm_apply(llama_sampler * smpl, llama_token_data_array * cur_p) {
         sk, c->threshold, c->delta, cutoff, cur_p->data, cur_p->size, sizeof(llama_token_data),
         offsetof(llama_token_data, id), offsetof(llama_token_data, logit));
 
-    // undo the bias for pairs this sequence already produced (see sm_sampler_ctx::seen)
-    const auto it = c->seen.find(ctx_hash(ctx, h));
-    if (it != c->seen.end()) {
-        for (const int32_t tok : it->second) {
-            if (!sm_kgw_is_green(sk, tok, c->threshold)) continue;
-            size_t idx = cur_p->size;
-            if (tok >= 0 && (size_t) tok < cur_p->size && cur_p->data[tok].id == tok) {
-                idx = (size_t) tok;   // usual layout: full vocabulary in id order
-            } else {
-                for (size_t i = 0; i < cur_p->size; i++) {
-                    if (cur_p->data[i].id == tok) { idx = i; break; }
-                }
-            }
-            if (idx == cur_p->size) continue;
-            float & l = cur_p->data[idx].logit;
-            if (l - c->delta >= cutoff) {   // it was biased: original logit was above the cutoff
-                l -= c->delta;
-                c->stats.n_repeat_unbiased++;
-            }
-        }
-    }
-
     if (!c->special_seen.empty() && mass_before > 0.0) {
         double mass_after = 0.0;
-        size_t k = 0;   // special_seen is in index order
-        for (size_t i = 0; i < cur_p->size; i++) {
-            if (k < c->special_seen.size() && c->special_seen[k].first == i) {
-                k++;
-                continue;
-            }
-            const float l = cur_p->data[i].logit;
-            if (l >= cutoff) {
-                mass_after += std::exp((double) (l - mx));
-            }
+        for (const size_t i : c->live) {
+            mass_after += std::exp((double) (cur_p->data[i].logit - mx));
         }
         const float shift = (float) std::log(mass_after / mass_before);
         for (const auto & sp : c->special_seen) {

@@ -34,10 +34,11 @@ typedef struct stratum_mark_sampler_params {
        temperature 1, default 15 -> < 3.1e-7), so their membership is not computed. 0 disables the
        shortcut. Detection is unaffected: membership is defined for all tokens. */
     float skip_margin;
-    /* false (default): a (context, token) pair that this sequence already generated is not
-       biased again. The detector counts each pair once, so the repeat adds no signal, while
-       the bias would reward repetition loops whose transitions are green. true restores the
-       paper's behaviour (bias every green token), for comparison. */
+    /* false (default): when a context comes back that already led to a generated token in
+       this sequence, that step is sampled without bias (the model's own distribution). Biasing
+       it again rewards repetition loops whose transitions are green; the detector counts each
+       (context, token) pair once, so repeats add little signal. true restores the paper's
+       behaviour (bias every step), for comparison. */
     bool bias_repeats;
 } stratum_mark_sampler_params;
 
@@ -48,8 +49,8 @@ typedef struct stratum_mark_sampler_stats {
     uint64_t n_disabled;     /* apply() calls while disabled */
     uint64_t n_evaluated;    /* green-membership evaluations */
     uint64_t n_candidates;   /* candidates seen */
-    uint64_t n_repeat_unbiased; /* green tokens left unbiased because the (context, token)
-                                   pair was already generated in this sequence */
+    uint64_t n_repeat_unbiased; /* steps left unbiased because their context already occurred
+                                   in this sequence (bias_repeats = false) */
 } stratum_mark_sampler_stats;
 
 SM_API stratum_mark_sampler_params stratum_mark_sampler_default_params(void);

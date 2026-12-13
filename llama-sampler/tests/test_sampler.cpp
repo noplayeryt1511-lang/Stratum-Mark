@@ -200,12 +200,23 @@ static void test_repeat_pairs() {
     CHECK(c0[g1].logit == p.kgw.delta && c0[g2].logit == p.kgw.delta, "prompt pairs must not suppress the bias");
     llama_sampler_accept(s, g1);                        // generated: (42, g1)
     llama_sampler_accept(s, 42);                        // generated: (g1, 42)
-    auto c1 = run(s);                                   // context 42 again
-    CHECK(c1[g1].logit == 0.0f, "repeated pair (42, g1) must not be biased again: %f", c1[g1].logit);
-    CHECK(c1[g2].logit == p.kgw.delta, "new pair (42, g2) keeps its bias");
+    auto c1 = run(s);                                   // context 42 again: model distribution
+    CHECK(c1[g1].logit == 0.0f, "repeated context must not bias the earlier token: %f", c1[g1].logit);
+    CHECK(c1[g2].logit == 0.0f, "repeated context must not bias other tokens either: %f", c1[g2].logit);
+    llama_sampler_accept(s, g2);                        // generated: (42, g2); context g2 is new
+    auto cn = run(s);
+    int32_t gn = -1;                                    // a green token under context g2
+    {
+        uint8_t skn[16];
+        int32_t cx[1] = {g2};
+        sm_kgw_context_key(KEY, sizeof KEY, cx, 1, skn);
+        for (int32_t v = 0; v < V && gn < 0; v++) if (sm_kgw_is_green(skn, v, thr)) gn = v;
+    }
+    CHECK(cn[gn].logit == p.kgw.delta, "a new context is biased");
     stratum_mark_sampler_stats st;
     stratum_mark_sampler_get_stats(s, &st);
     CHECK(st.n_repeat_unbiased == 1, "n_repeat_unbiased %llu", (unsigned long long) st.n_repeat_unbiased);
+    llama_sampler_accept(s, 42);                        // back to context 42
     llama_sampler * cl = llama_sampler_clone(s);        // clones carry the history
     auto c2 = run(cl);
     CHECK(c2[g1].logit == 0.0f, "clone lost the pair history");

@@ -96,16 +96,22 @@ this directly (`bench/results/report_desktop.md`, z by quantization).
 once. This keeps repetitive text (lists, code) from inflating z in either
 direction.
 
-The sampler follows the same rule: a pair that the current answer already
-contains is not biased again (`bias_repeats = false`, the default). The repeat
-would not add signal, because the detector does not count it. But the bias would
-reward repetition loops: with h = 1, once a loop's transitions happen to be
-green, every further pass through it gets +δ. A llama-server answer with a tool
-list in the prompt ran into exactly that ("a heat pump, a heat exchanger, a heat
-pump, …" until the length limit). Recording starts with the first generated
-token, so pairs from the prompt keep their bias: an answer that quotes its
-context (RAG) is marked as before. `sm-generate --bias-repeats` restores the
-paper's behaviour for comparison.
+The sampler follows from this: when a context comes back that already led to a
+generated token in the current answer, that step is sampled from the model's own
+distribution, without bias (`bias_repeats = false`, the default). Biasing it
+again would reward repetition loops: with h = 1, once a loop's transitions
+happen to be green, every further pass through it gets +δ. A llama-server answer
+with a tool list in the prompt ran into exactly that ("a heat pump, a heat
+exchanger, a heat pump, …" until the length limit).
+
+The whole step stays unbiased, not just the token chosen last time. Removing the
+bias only from that token leaves it at a disadvantage against the other green
+tokens, which pushes the model away from repeating itself where it naturally
+would: in a first version, marked text had a fifth of the repeated 4-grams of
+unmarked text and a clearly higher perplexity. Recording starts with the first
+generated token, so contexts from the prompt keep their bias: an answer that
+quotes its context (RAG) is marked as before. `sm-generate --bias-repeats`
+restores the paper's behaviour for comparison.
 
 **Special tokens.** End-of-generation and control tokens (`<|im_end|>`,
 `<|eot_id|>`, chat and tool-call markers) never appear in detected text: the
