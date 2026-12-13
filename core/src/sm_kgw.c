@@ -82,6 +82,12 @@ static void split_key(const uint8_t key[16], uint64_t *k0, uint64_t *k1) {
     *k1 = b;
 }
 
+uint64_t sm_siphash24_u32(const uint8_t key[16], uint32_t m) {
+    uint64_t k0, k1;
+    split_key(key, &k0, &k1);
+    return sip24_u32(k0, k1, m);
+}
+
 int sm_kgw_is_green(const uint8_t sip_key[16], int32_t token, uint32_t threshold) {
     uint64_t k0, k1;
     split_key(sip_key, &k0, &k1);

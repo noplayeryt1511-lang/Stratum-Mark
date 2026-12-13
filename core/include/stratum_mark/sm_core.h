@@ -102,6 +102,91 @@ double sm_p_value_from_z(double z);
 /* Verdict strings: "watermarked", "not_watermarked", "insufficient". */
 const char *sm_verdict(const sm_score *s, double z_threshold);
 
+
+/* ---- Gumbel (distortion-free) ------------------------------------------ */
+/*
+ * Scheme "gumbel", version 1 (Gumbel-max sampling after Aaronson 2023, with the
+ * dual-key routing of Meta's TextSeal, 2026; implemented from the papers):
+ *
+ *   ctx_seed(j) = HMAC-SHA256(secret_key,
+ *                   "SMGMB1" || u8(j) || u32le(h) || u32le(t[i-h]) .. u32le(t[i-1]))   j = 0, 1
+ *   sip_key(j)  = ctx_seed(j)[0..16)
+ *   u_j(v)      = ((SipHash-2-4(sip_key(j), u32le(v)) >> 12) + 0.5) * 2^-52      in (0, 1)
+ *
+ * Generation: at each step key j = 1 is chosen with probability alpha, else j = 0,
+ * and the token is argmax_v log(u_j(v)) / p(v), where p is the final sampling
+ * distribution (after temperature, top-k, top-p). Each token keeps exactly its
+ * probability p(v): the text distribution is unchanged.
+ * Detection: s(i) = (1 - alpha) * -ln(1 - u_0(t_i)) + alpha * -ln(1 - u_1(t_i)) over
+ * unique (context, token) pairs; S = sum_i w(i) s(i), w = 1 without a model.
+ * Under H0, S is a sum of independent exponentials with scales w(1 - alpha) and
+ * w alpha; its tail comes from the saddlepoint (Lugannani-Rice) approximation of
+ * that exact distribution. The p-value is reported with the equivalent normal z
+ * (P(Z >= z) = p), so verdicts use the same z threshold as KGW.
+ * Weights (optional): a model that gives the probability p(i) of each token
+ * (ideally the generating model, or a smaller one of its family) lets low-entropy
+ * tokens, which carry almost no mark, count less. The weight is the expected
+ * excess score of a marked token, E[s | p] - 1 = digamma(1 + 1/p) + gamma_E - 1,
+ * the locally most powerful linear weight. The weights depend on the text only,
+ * never on the key, so the H0 distribution above stays exact.
+ */
+#define SM_SCHEME_GUMBEL      "gumbel"
+#define SM_GUMBEL_VERSION     1
+
+typedef struct sm_gumbel_params {
+    double   alpha;  /* probability of the second key, [0, 0.5], default 0.1 */
+    uint32_t h;      /* context width in tokens, 1..SM_KGW_MAX_H, default 3 */
+} sm_gumbel_params;
+
+sm_gumbel_params sm_gumbel_default_params(void);
+int sm_gumbel_params_validate(const sm_gumbel_params *p);
+
+/* Per-position SipHash key for key index j (0 or 1). */
+void sm_gumbel_context_key(const uint8_t *secret, size_t secret_len, unsigned j,
+                           const int32_t *ctx, uint32_t h, uint8_t sip_key[16]);
+
+/* u_j(token) in (0, 1). */
+double sm_gumbel_uniform(const uint8_t sip_key[16], int32_t token);
+
+typedef struct sm_gumbel_score {
+    uint32_t n_tokens;    /* tokens given */
+    uint32_t n_scored;    /* unique (context, token) pairs scored */
+    double   score;       /* sum of s(i); expectation n_scored without watermark */
+    double   z;           /* equivalent normal score: P(Z >= z) = p_value */
+    double   p_value;     /* one-sided, Gamma approximation */
+    double   log10_p;     /* log10(p_value), finite where p_value underflows */
+} sm_gumbel_score;
+
+int sm_gumbel_score_tokens(const uint8_t *secret, size_t secret_len,
+                           const sm_gumbel_params *p,
+                           const int32_t *tokens, size_t n_tokens, sm_gumbel_score *out);
+
+/* As sm_gumbel_score_tokens, with weights[i] per token position (0 = not scored;
+   see sm_gumbel_token_weight). token_scores (optional, n_tokens entries) receives
+   s(i) per position, -1 where not scored. */
+int sm_gumbel_score_weighted(const uint8_t *secret, size_t secret_len,
+                             const sm_gumbel_params *p,
+                             const int32_t *tokens, const double *weights, size_t n_tokens,
+                             sm_gumbel_score *out, double *token_scores);
+
+#define SM_GUMBEL_WEIGHT_CAP   3.0
+#define SM_GUMBEL_WEIGHT_FLOOR 0.05
+
+/* Detection weight of a token the model gives probability p (at temperature 1). */
+double sm_gumbel_token_weight(double p);
+
+/* ln P(sum_i w_i ((1 - alpha) E_i + alpha E'_i) >= x), E iid Exp(1); weights NULL = n ones. */
+double sm_gumbel_log_sf(double alpha, const double *weights, size_t n, double x);
+
+/* ln Q(a, x), the regularized upper incomplete gamma function. */
+double sm_log_gamma_q(double a, double x);
+
+/* z with P(Z >= z) = exp(log_p), for log_p <= 0. */
+double sm_z_from_log_p(double log_p);
+
+/* 64-bit SipHash-2-4 of a single u32le message (the per-token PRF). */
+uint64_t sm_siphash24_u32(const uint8_t key[16], uint32_t m);
+
 #ifdef __cplusplus
 }
 #endif
