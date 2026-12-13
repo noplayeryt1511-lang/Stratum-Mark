@@ -1,8 +1,8 @@
 diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
-index c454f6bb3..44dacbe5e 100644
+index c454f6bb3..b1ca3adeb 100644
 --- a/common/CMakeLists.txt
 +++ b/common/CMakeLists.txt
-@@ -155,6 +155,23 @@ endif()
+@@ -155,6 +155,24 @@ endif()
  target_link_libraries(${TARGET} PUBLIC  llama-common-base)
  target_link_libraries(${TARGET} PRIVATE cpp-httplib)
  
@@ -16,6 +16,7 @@ index c454f6bb3..44dacbe5e 100644
 +    target_sources(${TARGET} PRIVATE
 +        ${STRATUM_MARK_DIR}/core/src/sm_crypto.c
 +        ${STRATUM_MARK_DIR}/core/src/sm_kgw.c
++        ${STRATUM_MARK_DIR}/core/src/sm_gumbel.c
 +        ${STRATUM_MARK_DIR}/llama-sampler/src/sm_llama_sampler.cpp)
 +    target_include_directories(${TARGET} PUBLIC
 +        ${STRATUM_MARK_DIR}/core/include
@@ -27,19 +28,20 @@ index c454f6bb3..44dacbe5e 100644
      include(ExternalProject)
      set(LLGUIDANCE_SRC ${CMAKE_BINARY_DIR}/llguidance/source)
 diff --git a/common/arg.cpp b/common/arg.cpp
-index bd8b7c4e9..69191552e 100644
+index bd8b7c4e9..9d86cc689 100644
 --- a/common/arg.cpp
 +++ b/common/arg.cpp
-@@ -2264,6 +2264,37 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+@@ -2264,6 +2264,43 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
              params.sampling.json_schema.clear();
          }
      ).set_sampling());
 +    add_opt(common_arg(
 +        {"--watermark-key"}, "FNAME",
-+        "Stratum Mark watermark key file (JSON, scheme kgw v1); watermarks all generated text",
++        "Stratum Mark watermark key file (JSON, scheme gumbel v1 or kgw v1); watermarks all generated text",
 +        [](common_params & params, const std::string & value) {
 +            const json k = json::parse(read_file(value));
-+            if (k.value("scheme", "") != "kgw" || k.value("version", 0) != 1) {
++            const std::string scheme = k.value("scheme", "");
++            if (!((scheme == "kgw" || scheme == "gumbel") && k.value("version", 0) == 1)) {
 +                throw std::invalid_argument("unsupported watermark key scheme/version");
 +            }
 +            const std::string hex = k.at("secret").get<std::string>();
@@ -51,10 +53,15 @@ index bd8b7c4e9..69191552e 100644
 +                params.sampling.watermark_secret.push_back((uint8_t) std::stoul(hex.substr(i, 2), nullptr, 16));
 +            }
 +            params.sampling.watermark_key_id = k.at("key_id").get<std::string>();
++            params.sampling.watermark_scheme = scheme;
++            if (scheme == "gumbel") {
++                params.sampling.watermark_h = 3;
++            }
 +            if (k.contains("params")) {
 +                params.sampling.watermark_gamma = k["params"].value("gamma", 0.25f);
 +                params.sampling.watermark_delta = k["params"].value("delta", 2.0f);
-+                params.sampling.watermark_h     = k["params"].value("h", 1);
++                params.sampling.watermark_alpha = k["params"].value("alpha", 0.1f);
++                params.sampling.watermark_h     = k["params"].value("h", params.sampling.watermark_h);
 +            }
 +        }
 +    ).set_env("LLAMA_ARG_WATERMARK_KEY").set_sampling());
@@ -69,19 +76,22 @@ index bd8b7c4e9..69191552e 100644
          {"--grammar-file"}, "FNAME",
          "file to read grammar from",
 diff --git a/common/common.h b/common/common.h
-index 6f13389fd..b320e3918 100644
+index 6f13389fd..556fdbe92 100644
 --- a/common/common.h
 +++ b/common/common.h
-@@ -308,6 +308,15 @@ struct common_params_sampling {
+@@ -308,6 +308,18 @@ struct common_params_sampling {
  
      bool backend_sampling = false;
  
-+    // Stratum Mark text watermark (KGW), active when watermark_secret is non-empty
-+    // (requires building with LLAMA_STRATUM_MARK=ON)
++    // Stratum Mark text watermark, active when watermark_secret is non-empty
++    // (requires building with LLAMA_STRATUM_MARK=ON). Scheme "gumbel" (distortion-free,
++    // selects the token in place of dist) or "kgw" (logit bias)
++    std::string          watermark_scheme       = "kgw";
 +    std::string          watermark_key_id;
 +    std::vector<uint8_t> watermark_secret;
 +    float                watermark_gamma        = 0.25f;
 +    float                watermark_delta        = 2.0f;
++    float                watermark_alpha        = 0.1f;   // gumbel: share of the second key
 +    int32_t              watermark_h            = 1;
 +    bool                 watermark_with_grammar = false; // also bias grammar-constrained output
 +
@@ -89,7 +99,7 @@ index 6f13389fd..b320e3918 100644
      std::string print() const;
  };
 diff --git a/common/sampling.cpp b/common/sampling.cpp
-index 078bfd984..c457b80d2 100644
+index 078bfd984..c7701b196 100644
 --- a/common/sampling.cpp
 +++ b/common/sampling.cpp
 @@ -16,6 +16,10 @@
@@ -103,52 +113,112 @@ index 078bfd984..c457b80d2 100644
  // the ring buffer works similarly to std::deque, but with a fixed capacity
  // TODO: deduplicate with llama-impl.h
  template<typename T>
-@@ -349,6 +353,32 @@ struct common_sampler * common_sampler_init(
+@@ -349,6 +353,51 @@ struct common_sampler * common_sampler_init(
          }
      }
  
 +#ifdef LLAMA_STRATUM_MARK
-+    // watermark first: it biases full-vocabulary logits before truncation/temperature
-+    if (!params.watermark_secret.empty()) {
-+        // a lazy grammar (tool calls) only constrains the output after its trigger, so free text
-+        // before it is marked as usual; a grammar that constrains everything needs the opt-in
-+        if (grmr && !params.grammar_lazy && !params.watermark_with_grammar) {
-+            LOG_DBG("%s: grammar active, watermark disabled for this request\n", __func__);
-+        } else {
-+            stratum_mark_sampler_params wp = stratum_mark_sampler_default_params();
-+            wp.kgw.gamma = params.watermark_gamma;
-+            wp.kgw.delta = params.watermark_delta;
-+            wp.kgw.h     = (uint32_t) params.watermark_h;
-+            llama_sampler * wm = stratum_mark_sampler_init(params.watermark_secret.data(), params.watermark_secret.size(), &wp);
-+            if (!wm) {
-+                throw std::invalid_argument("invalid watermark parameters");
-+            }
-+            stratum_mark_sampler_set_vocab(wm, vocab);   // end-of-generation / control tokens keep their probability
-+            samplers.push_back(wm);
-+            if (params.backend_sampling) {
-+                LOG_WRN("%s: backend sampling is not compatible with the watermark sampler, disabling\n", __func__);
-+                params.backend_sampling = false;
-+            }
-+        }
++    // a lazy grammar (tool calls) only constrains the output after its trigger, so free text
++    // before it is marked as usual; a grammar that constrains everything needs the opt-in
++    const bool wm_active = !params.watermark_secret.empty() &&
++                           !(grmr && !params.grammar_lazy && !params.watermark_with_grammar);
++    const bool wm_gumbel = wm_active && params.watermark_scheme == "gumbel";
++    if (!params.watermark_secret.empty() && !wm_active) {
++        LOG_DBG("%s: grammar active, watermark disabled for this request\n", __func__);
 +    }
++    if (wm_active && params.backend_sampling) {
++        LOG_WRN("%s: backend sampling is not compatible with the watermark sampler, disabling\n", __func__);
++        params.backend_sampling = false;
++    }
++    // kgw: biases full-vocabulary logits first, before truncation/temperature
++    if (wm_active && !wm_gumbel) {
++        stratum_mark_sampler_params wp = stratum_mark_sampler_default_params();
++        wp.kgw.gamma = params.watermark_gamma;
++        wp.kgw.delta = params.watermark_delta;
++        wp.kgw.h     = (uint32_t) params.watermark_h;
++        llama_sampler * wm = stratum_mark_sampler_init(params.watermark_secret.data(), params.watermark_secret.size(), &wp);
++        if (!wm) {
++            throw std::invalid_argument("invalid watermark parameters");
++        }
++        stratum_mark_sampler_set_vocab(wm, vocab);   // end-of-generation / control tokens keep their probability
++        samplers.push_back(wm);
++    }
++    // gumbel: selects the token at the end of the chain, in place of dist
++    auto init_dist = [&](uint32_t seed) -> llama_sampler * {
++        if (!wm_gumbel) {
++            return llama_sampler_init_dist(seed);
++        }
++        stratum_mark_gumbel_sampler_params gp = stratum_mark_gumbel_sampler_default_params();
++        gp.gumbel.alpha = params.watermark_alpha;
++        gp.gumbel.h     = (uint32_t) params.watermark_h;
++        gp.seed         = seed;
++        llama_sampler * wm = stratum_mark_gumbel_sampler_init(params.watermark_secret.data(), params.watermark_secret.size(), &gp);
++        if (!wm) {
++            throw std::invalid_argument("invalid watermark parameters");
++        }
++        return wm;
++    };
++#else
++    auto init_dist = [](uint32_t seed) { return llama_sampler_init_dist(seed); };
 +#endif
 +
      if (params.mirostat == 0) {
  
          bool use_adaptive_p = false; // see below
+@@ -406,17 +455,37 @@ struct common_sampler * common_sampler_init(
+         if (use_adaptive_p) {
+             // only if user explicitly included adaptive-p sampler
+             samplers.push_back(llama_sampler_init_adaptive_p(params.adaptive_target, params.adaptive_decay, params.seed));
++#ifdef LLAMA_STRATUM_MARK
++            if (wm_gumbel) {
++                LOG_WRN("%s: adaptive-p sampling cannot carry a gumbel watermark; output is unmarked\n", __func__);
++            }
++#endif
+         } else {
+             // Keep distribution sampling when callers request probabilities.
+             const bool greedy = params.n_probs == 0 && !params.samplers.empty() &&
+                 ((params.samplers.back() == COMMON_SAMPLER_TYPE_TEMPERATURE && params.temp == 0.0f && params.dynatemp_range == 0.0f) ||
+                  (params.samplers.back() == COMMON_SAMPLER_TYPE_TOP_K && params.top_k == 1));
+-            samplers.push_back(greedy ? llama_sampler_init_greedy() : llama_sampler_init_dist(params.seed));
++#ifdef LLAMA_STRATUM_MARK
++            if (greedy && wm_gumbel) {
++                LOG_WRN("%s: greedy decoding (temperature 0) cannot carry a gumbel watermark; output is unmarked\n", __func__);
++            }
++#endif
++            samplers.push_back(greedy ? llama_sampler_init_greedy() : init_dist(params.seed));
+         }
+     } else if (params.mirostat == 1) {
++#ifdef LLAMA_STRATUM_MARK
++        if (wm_gumbel) {
++            LOG_WRN("%s: mirostat cannot carry a gumbel watermark; output is unmarked\n", __func__);
++        }
++#endif
+         samplers.push_back(llama_sampler_init_temp(params.temp));
+         samplers.push_back(llama_sampler_init_mirostat(llama_vocab_n_tokens(vocab), params.seed, params.mirostat_tau, params.mirostat_eta, 100));
+     } else if (params.mirostat == 2) {
++#ifdef LLAMA_STRATUM_MARK
++        if (wm_gumbel) {
++            LOG_WRN("%s: mirostat cannot carry a gumbel watermark; output is unmarked\n", __func__);
++        }
++#endif
+         samplers.push_back(llama_sampler_init_temp(params.temp));
+         samplers.push_back(llama_sampler_init_mirostat_v2(params.seed, params.mirostat_tau, params.mirostat_eta));
+     } else {
 diff --git a/tools/server/server-task.cpp b/tools/server/server-task.cpp
-index 9ba5faba4..f93724596 100644
+index 9ba5faba4..a3d108788 100644
 --- a/tools/server/server-task.cpp
 +++ b/tools/server/server-task.cpp
-@@ -129,6 +129,11 @@ json task_params::to_json(bool only_metrics) const {
+@@ -129,6 +129,13 @@ json task_params::to_json(bool only_metrics) const {
          {"n_probs",                   sampling.n_probs},
          {"min_keep",                  sampling.min_keep},
          {"grammar",                   common_grammar_value(sampling.grammar)},
 +        {"watermark",                 sampling.watermark_secret.empty() ? json(nullptr) : json{
-+                                          {"scheme", "kgw"}, {"version", 1}, {"key_id", sampling.watermark_key_id},
-+                                          {"gamma", sampling.watermark_gamma}, {"delta", sampling.watermark_delta},
-+                                          {"h", sampling.watermark_h},
-+                                          {"active", common_grammar_value(sampling.grammar).empty() || sampling.grammar_lazy || sampling.watermark_with_grammar}}},
++                                          {"scheme", sampling.watermark_scheme}, {"version", 1}, {"key_id", sampling.watermark_key_id},
++                                          {"params", sampling.watermark_scheme == "gumbel"
++                                              ? json{{"alpha", sampling.watermark_alpha}, {"h", sampling.watermark_h}}
++                                              : json{{"gamma", sampling.watermark_gamma}, {"delta", sampling.watermark_delta}, {"h", sampling.watermark_h}}},
++                                          {"active", (common_grammar_value(sampling.grammar).empty() || sampling.grammar_lazy || sampling.watermark_with_grammar) &&
++                                                     (sampling.watermark_scheme != "gumbel" || (sampling.temp > 0.0f && sampling.mirostat == 0))}}},
          {"grammar_lazy",              sampling.grammar_lazy},
          {"grammar_triggers",          grammar_triggers},
          {"preserved_tokens",          sampling.preserved_tokens},

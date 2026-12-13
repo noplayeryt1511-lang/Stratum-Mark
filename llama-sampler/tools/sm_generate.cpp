@@ -25,6 +25,8 @@ using json = nlohmann::json;
 
 struct args_t {
     std::string model, key_file, prompts, out, ppl;
+    bool  token_probs = false;   // --ppl: also write each token's log-probability ("lp") at temperature ppl_temp
+    float ppl_temp    = 1.0f;
     std::string out_wm, out_plain;   // --interleave: per prompt both conditions, alternating order
     int   n_predict   = 256;
     int   n_ctx       = 4096;
@@ -42,7 +44,7 @@ struct args_t {
     bool bias_special = false;   // old behaviour: special tokens biased like any other (for comparison)
     int loop_ngram = -1;         // -1: library default; 0: paper behaviour (no loop guard)
     // overrides of the key file parameters
-    double gamma = -1, delta = -1;
+    double gamma = -1, delta = -1, alpha = -1;
     int h = -1;
 };
 
@@ -50,7 +52,7 @@ static void usage() {
     std::fprintf(stderr,
         "usage: sm-generate -m model.gguf [--key-file k.json] (--prompts p.jsonl | --ppl gen.jsonl)\n"
         "       [-n N] [--seed S] [--temp T] [--top-k K] [--top-p P] [--no-watermark] [--raw]\n"
-        "       [--ignore-eos] [--gamma G] [--delta D] [--h H] [--skip-margin M] [--bias-special] [--loop-ngram N] [--bias-repeats (= --loop-ngram 0)] [-t threads]\n"
+        "       [--ignore-eos] [--gamma G] [--delta D] [--alpha A] [--h H] [--skip-margin M] [--bias-special] [--loop-ngram N] [--bias-repeats (= --loop-ngram 0)] [-t threads]\n"
         "       [-ngl layers] [-c n_ctx] [--out file.jsonl]\n"
         "       [--interleave wm.jsonl plain.jsonl]  both conditions per prompt, alternating order\n"
         "                                            (keeps thermal drift out of the overhead comparison)\n");
@@ -67,6 +69,8 @@ static bool parse(int argc, char ** argv, args_t & a) {
         else if (s == "--key-file") a.key_file = next();
         else if (s == "--prompts") a.prompts = next();
         else if (s == "--ppl") a.ppl = next();
+        else if (s == "--token-probs") a.token_probs = true;
+        else if (s == "--ppl-temp") a.ppl_temp = std::strtof(next(), nullptr);
         else if (s == "--out") a.out = next();
         else if (s == "-n") a.n_predict = std::atoi(next());
         else if (s == "-c") a.n_ctx = std::atoi(next());
@@ -87,6 +91,7 @@ static bool parse(int argc, char ** argv, args_t & a) {
         else if (s == "--gamma") a.gamma = std::strtod(next(), nullptr);
         else if (s == "--delta") a.delta = std::strtod(next(), nullptr);
         else if (s == "--h") a.h = std::atoi(next());
+        else if (s == "--alpha") a.alpha = std::atof(next());
         else { usage(); return false; }
     }
     if (a.interleave && a.key_file.empty()) { usage(); return false; }
@@ -102,17 +107,22 @@ static std::vector<uint8_t> unhex(const std::string & s) {
 struct key_t_ {
     std::string key_id = "none";
     std::vector<uint8_t> secret;
+    std::string scheme = "kgw";
     sm_kgw_params params = sm_kgw_default_params();
+    sm_gumbel_params gumbel = sm_gumbel_default_params();
 };
 
 static key_t_ load_key(const std::string & path) {
     std::ifstream f(path);
     if (!f) throw std::runtime_error("cannot open key file " + path);
     json j = json::parse(f);
-    if (j.value("scheme", "") != "kgw" || j.value("version", 0) != SM_KGW_VERSION) {
+    const std::string scheme = j.value("scheme", "");
+    const int version = j.value("version", 0);
+    if (!((scheme == SM_SCHEME_KGW && version == SM_KGW_VERSION) || (scheme == SM_SCHEME_GUMBEL && version == SM_GUMBEL_VERSION))) {
         throw std::runtime_error("unsupported key scheme/version");
     }
     key_t_ k;
+    k.scheme = scheme;
     k.key_id = j.at("key_id").get<std::string>();
     k.secret = unhex(j.at("secret").get<std::string>());
     if (j.contains("params")) {
@@ -120,6 +130,8 @@ static key_t_ load_key(const std::string & path) {
         k.params.gamma = p.value("gamma", k.params.gamma);
         k.params.delta = p.value("delta", k.params.delta);
         k.params.h     = p.value("h", k.params.h);
+        k.gumbel.alpha = p.value("alpha", k.gumbel.alpha);
+        k.gumbel.h     = p.value("h", k.gumbel.h);
     }
     return k;
 }
@@ -196,7 +208,8 @@ static llama_sampler * make_chain(const args_t & a, bool watermark, const key_t_
         }
         llama_sampler_chain_add(chain, llama_sampler_init_logit_bias(llama_vocab_n_tokens(vocab), (int32_t) bias.size(), bias.data()));
     }
-    if (watermark) {
+    const bool gumbel = watermark && key.scheme == SM_SCHEME_GUMBEL;
+    if (watermark && !gumbel) {
         stratum_mark_sampler_params p = stratum_mark_sampler_default_params();
         p.kgw = key.params;
         p.skip_margin = a.skip_margin;
@@ -212,7 +225,16 @@ static llama_sampler * make_chain(const args_t & a, bool watermark, const key_t_
         llama_sampler_chain_add(chain, llama_sampler_init_top_k(a.top_k));
         llama_sampler_chain_add(chain, llama_sampler_init_top_p(a.top_p, 1));
         llama_sampler_chain_add(chain, llama_sampler_init_temp(a.temp));
-        llama_sampler_chain_add(chain, llama_sampler_init_dist(seed));
+        if (gumbel) {
+            stratum_mark_gumbel_sampler_params gp = stratum_mark_gumbel_sampler_default_params();
+            gp.gumbel = key.gumbel;
+            gp.seed = seed;
+            llama_sampler * wm = stratum_mark_gumbel_sampler_init(key.secret.data(), key.secret.size(), &gp);
+            if (!wm) throw std::runtime_error("invalid watermark parameters");
+            llama_sampler_chain_add(chain, wm);   // selects the token, in place of dist
+        } else {
+            llama_sampler_chain_add(chain, llama_sampler_init_dist(seed));
+        }
     }
     return chain;
 }
@@ -228,7 +250,8 @@ static int run_generate(const args_t & a, llama_model * model, llama_context * c
     else if (a.watermark || a.interleave) throw std::runtime_error("--key-file required unless --no-watermark");
     if (a.gamma > 0) key.params.gamma = a.gamma;
     if (a.delta >= 0) key.params.delta = a.delta;
-    if (a.h > 0) key.params.h = (uint32_t) a.h;
+    if (a.h > 0) key.params.h = key.gumbel.h = (uint32_t) a.h;
+    if (a.alpha >= 0) key.gumbel.alpha = a.alpha;
 
     std::ofstream f_wm, f_plain;
     std::ostream * out_wm = &out, * out_plain = &out;
@@ -284,9 +307,12 @@ static int run_generate(const args_t & a, llama_model * model, llama_context * c
             o["eog"] = eog;
             o["watermark"] = wm;
             o["key_id"] = wm ? key.key_id : "";
-            o["params"] = {{"gamma", key.params.gamma}, {"delta", key.params.delta}, {"h", key.params.h},
+            o["params"] = key.scheme == SM_SCHEME_GUMBEL
+                ? json{{"scheme", key.scheme}, {"alpha", key.gumbel.alpha}, {"h", key.gumbel.h}}
+                : json{{"scheme", key.scheme}, {"gamma", key.params.gamma}, {"delta", key.params.delta}, {"h", key.params.h}};
+            o["params"].update(json{
                            {"temp", a.temp}, {"top_k", a.top_k}, {"top_p", a.top_p}, {"seed", seed},
-                           {"skip_margin", a.skip_margin}, {"bias_special", a.bias_special}, {"loop_ngram", a.loop_ngram}};
+                           {"skip_margin", a.skip_margin}, {"bias_special", a.bias_special}, {"loop_ngram", a.loop_ngram}});
             o["timing"] = {{"prompt_ms", t_prompt}, {"gen_ms", t_gen},
                            {"tok_s", gen.empty() ? 0.0 : 1000.0 * gen.size() / t_gen},
                            {"sample_ms", perf.t_sample_ms}, {"n_sample", perf.n_sample}};
@@ -296,7 +322,8 @@ static int run_generate(const args_t & a, llama_model * model, llama_context * c
                     o["sampler"] = {{"n_apply", st.n_apply}, {"n_biased", st.n_biased},
                                     {"n_no_context", st.n_no_context}, {"n_evaluated", st.n_evaluated},
                                     {"n_candidates", st.n_candidates},
-                                    {"n_loop_unbiased", st.n_loop_unbiased}};
+                                    {"n_loop_unbiased", st.n_loop_unbiased},
+                                    {"n_key2", st.n_key2}, {"n_repeat_plain", st.n_repeat_plain}};
                 }
             }
             o["order"] = order;
@@ -328,8 +355,10 @@ static int run_ppl(const args_t & a, llama_model * model, llama_context * ctx, s
     for (auto & rec : recs) {
         std::vector<llama_token> pt, ct;
         if (rec.contains("text")) {
-            const std::string user = rec.at("prompt").get<std::string>();
+            const std::string user = rec.value("prompt", "");
+            // no prompt (detection side): condition on BOS / an empty chat turn only
             pt = tokenize(vocab, a.chat ? apply_chat(model, user) : user, true, true);
+            if (pt.empty()) pt.push_back(llama_vocab_bos(vocab));
             ct = tokenize(vocab, rec.at("text").get<std::string>(), false, false);
         } else {
             pt = rec.at("prompt_tokens").get<std::vector<llama_token>>();
@@ -349,6 +378,7 @@ static int run_ppl(const args_t & a, llama_model * model, llama_context * ctx, s
         batch_fill(batch, all.data(), (int) all.size() - 1, 0, true);
         if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch)) throw std::runtime_error("decode failed");
         double nll = 0.0;
+        std::vector<float> lps;
         for (size_t i = 0; i < ct.size(); i++) {
             const int pos = (int) pt.size() - 1 + (int) i;
             const float * lg = llama_get_logits_ith(ctx, pos);
@@ -357,7 +387,14 @@ static int run_ppl(const args_t & a, llama_model * model, llama_context * ctx, s
             double se = 0.0;
             for (int v = 0; v < n_vocab; v++) se += std::exp((double) lg[v] - mx);
             nll += -((double) lg[ct[i]] - mx - std::log(se));
+            if (a.token_probs) {
+                const double t = a.ppl_temp > 0.0f ? a.ppl_temp : 1.0;
+                double st = 0.0;
+                for (int v = 0; v < n_vocab; v++) st += std::exp(((double) lg[v] - mx) / t);
+                lps.push_back((float) (((double) lg[ct[i]] - mx) / t - std::log(st)));
+            }
         }
+        if (a.token_probs) o["lp"] = lps;
         o["n"] = ct.size();
         o["nll"] = nll / ct.size();
         o["ppl"] = std::exp(nll / ct.size());

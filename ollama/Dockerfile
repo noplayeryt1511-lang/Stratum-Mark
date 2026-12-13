@@ -35,7 +35,7 @@ RUN cmake -S ollama/llama/server --preset cpu \
 RUN B=ollama/build/llama-server-cpu && S=/src/stratum-mark \
  && I="-I$S/core/include -I$S/llama-sampler/include -I/src/llama.cpp/include -I/src/llama.cpp/ggml/include" \
  && mkdir -p /out/obj && cd /out/obj \
- && gcc -O2 -fPIC -c $S/core/src/sm_crypto.c $S/core/src/sm_kgw.c $S/llama-sampler/src/sm_tok.c $I \
+ && gcc -O2 -fPIC -c $S/core/src/sm_crypto.c $S/core/src/sm_kgw.c $S/core/src/sm_gumbel.c $S/llama-sampler/src/sm_tok.c $I \
  && g++ -O2 -fPIC -std=c++17 -c $S/llama-sampler/src/sm_llama_sampler.cpp $I \
  && cd /src && L=$(dirname "$(find $B -name 'libllama.so*' -type f | head -1)") \
  && g++ -shared -o /out/libstratum_mark_llama.so /out/obj/*.o -L"$L" -lllama -Wl,-rpath,'$ORIGIN' \

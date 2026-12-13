@@ -52,6 +52,9 @@ typedef struct stratum_mark_sampler_stats {
     uint64_t n_evaluated;    /* green-membership evaluations */
     uint64_t n_candidates;   /* candidates seen */
     uint64_t n_loop_unbiased;   /* steps left unbiased by the loop guard (loop_ngram) */
+    /* gumbel sampler only */
+    uint64_t n_key2;            /* marked steps that used the second key */
+    uint64_t n_repeat_plain;    /* steps sampled without mark: context seen with both keys before */
 } stratum_mark_sampler_stats;
 
 SM_API stratum_mark_sampler_params stratum_mark_sampler_default_params(void);
@@ -68,7 +71,7 @@ SM_API struct llama_sampler * stratum_mark_sampler_init(
    integration. Detection is unchanged. Returns false if smpl is not ours. */
 SM_API bool stratum_mark_sampler_set_vocab(struct llama_sampler * smpl, const struct llama_vocab * vocab);
 
-/* true if smpl is a Stratum Mark sampler */
+/* true if smpl is a Stratum Mark sampler (KGW or Gumbel) */
 SM_API bool stratum_mark_sampler_is(const struct llama_sampler * smpl);
 
 /* Finds the Stratum Mark sampler in a chain (or returns smpl itself). NULL if absent. */
@@ -80,6 +83,29 @@ SM_API void stratum_mark_sampler_set_enabled(struct llama_sampler * smpl, bool e
 
 SM_API bool stratum_mark_sampler_get_stats(const struct llama_sampler * smpl,
                                            stratum_mark_sampler_stats * out);
+
+/* ---- Gumbel (distortion-free) sampler ------------------------------------
+ * Scheme "gumbel" v1 (see sm_core.h). Unlike the KGW sampler this one SELECTS the
+ * token: put it LAST in the chain, in place of llama_sampler_init_dist(), after
+ * top-k / top-p / min-p / temperature. Every token keeps exactly the probability
+ * the chain gave it, so text quality is unchanged. Feed the prompt through
+ * llama_sampler_accept() as for the KGW sampler.
+ * A context that recurs in the same answer is marked with the other key the
+ * second time and sampled normally after that, so repeats stay distortion-free.
+ * Greedy decoding (temperature 0) has no randomness to carry a mark: use a KGW
+ * key for such deployments. */
+
+typedef struct stratum_mark_gumbel_sampler_params {
+    sm_gumbel_params gumbel;
+    uint32_t         seed;   /* routing and unmarked steps; LLAMA_DEFAULT_SEED = random */
+} stratum_mark_gumbel_sampler_params;
+
+SM_API stratum_mark_gumbel_sampler_params stratum_mark_gumbel_sampler_default_params(void);
+
+/* secret is copied. Returns NULL on invalid parameters. */
+SM_API struct llama_sampler * stratum_mark_gumbel_sampler_init(
+        const uint8_t * secret, size_t secret_len,
+        const stratum_mark_gumbel_sampler_params * params);
 
 /* ---- tokenizer shim (for detectors) ------------------------------------ */
 
@@ -97,6 +123,14 @@ SM_API int32_t     smt_detokenize(const smt_vocab * v, const int32_t * tokens, i
 /* GGUF metadata value as string; returns length or -1 */
 SM_API int32_t     smt_meta(const smt_vocab * v, const char * key, char * buf, size_t buf_size);
 SM_API bool        smt_is_control(const smt_vocab * v, int32_t token);
+
+/* Full model load (CPU) for weighted gumbel detection: per-token probabilities. */
+typedef struct smt_lm smt_lm;
+
+SM_API smt_lm *    smt_lm_load(const char * gguf_path, int32_t n_ctx, int32_t n_threads);
+SM_API void        smt_lm_free(smt_lm * lm);
+/* out_p[i] = P(tokens[i] | BOS, tokens[0..i)) at temperature 1; returns n or < 0 on error */
+SM_API int32_t     smt_lm_token_probs(smt_lm * lm, const int32_t * tokens, int32_t n, float * out_p);
 
 #ifdef __cplusplus
 }

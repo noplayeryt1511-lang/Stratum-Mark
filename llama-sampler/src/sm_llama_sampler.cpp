@@ -1,9 +1,12 @@
 #include "stratum_mark_llama.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <random>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -209,6 +212,171 @@ llama_sampler * sm_clone(const llama_sampler * smpl) {
     return llama_sampler_init(&sm_iface, n);
 }
 
+// ---- Gumbel (distortion-free) sampler --------------------------------------
+
+struct gm_sampler_ctx {
+    std::vector<uint8_t>               secret;
+    stratum_mark_gumbel_sampler_params params;
+    int32_t                            ring[SM_KGW_MAX_H];
+    uint32_t                           ring_pos;
+    uint64_t                           n_accepted;
+    bool                               enabled;
+    uint32_t                           seed_cur;
+    std::mt19937                       rng;
+    // contexts marked so far in this sequence -> bit j set if key j was used
+    std::unordered_map<uint64_t, uint8_t> used;
+    stratum_mark_sampler_stats         stats;
+};
+
+uint32_t gm_rng_seed(uint32_t seed) {
+    if (seed != LLAMA_DEFAULT_SEED) return seed;
+    static const bool rd_is_prng = std::random_device().entropy() == 0;
+    if (rd_is_prng) return (uint32_t) std::chrono::system_clock::now().time_since_epoch().count();
+    std::random_device rd;
+    return rd();
+}
+
+const char * gm_name(const llama_sampler * /*smpl*/) {
+    return "stratum-mark-gumbel";
+}
+
+void gm_accept(llama_sampler * smpl, llama_token token) {
+    auto * c = (gm_sampler_ctx *) smpl->ctx;
+    const uint32_t h = c->params.gumbel.h;
+    c->ring[c->ring_pos] = token;
+    c->ring_pos = (c->ring_pos + 1) % h;
+    c->n_accepted++;
+}
+
+// p(i) = softmax of the logits the chain left; written into cur_p->data[i].p
+void gm_softmax(llama_token_data_array * cur_p) {
+    float mx = -INFINITY;
+    for (size_t i = 0; i < cur_p->size; i++) mx = std::max(mx, cur_p->data[i].logit);
+    double sum = 0.0;
+    for (size_t i = 0; i < cur_p->size; i++) {
+        const float e = std::exp(cur_p->data[i].logit - mx);
+        cur_p->data[i].p = e;
+        sum += e;
+    }
+    for (size_t i = 0; i < cur_p->size; i++) cur_p->data[i].p = (float) (cur_p->data[i].p / sum);
+}
+
+void gm_apply(llama_sampler * smpl, llama_token_data_array * cur_p) {
+    auto * c = (gm_sampler_ctx *) smpl->ctx;
+    const uint32_t h = c->params.gumbel.h;
+    const double alpha = c->params.gumbel.alpha;
+    c->stats.n_apply++;
+    c->stats.n_candidates += cur_p->size;
+    if (cur_p->size == 0) {
+        cur_p->selected = -1;
+        return;
+    }
+    gm_softmax(cur_p);
+    std::uniform_real_distribution<double> unif(0.0, 1.0);
+    const double r = unif(c->rng);   // one draw per step: routing, or the unmarked sample
+
+    int key = -1;
+    uint64_t hc = 0;
+    if (!c->enabled) {
+        c->stats.n_disabled++;
+    } else if (c->n_accepted < h) {
+        c->stats.n_no_context++;
+    } else {
+        int32_t ctx[SM_KGW_MAX_H];
+        for (uint32_t i = 0; i < h; i++) ctx[i] = c->ring[(c->ring_pos + i) % h];
+        hc = ctx_hash(ctx, h);
+        const auto it = c->used.find(hc);
+        const uint8_t u = it == c->used.end() ? 0 : it->second;
+        if (u == 0) {
+            key = r < alpha ? 1 : 0;              // dual-key routing
+        } else if (!(u & 1)) {
+            key = 0;                              // second occurrence: the key not used yet
+        } else if (!(u & 2) && alpha > 0.0) {
+            key = 1;
+        } else {
+            c->stats.n_repeat_plain++;            // seen with every key: a mark would repeat the choice
+        }
+        if (key >= 0) {
+            uint8_t sk[16];
+            sm_gumbel_context_key(c->secret.data(), c->secret.size(), (unsigned) key, ctx, h, sk);
+            // Gumbel-max: argmax log(u_v) / p_v picks v with probability exactly p_v
+            double best = -INFINITY;
+            int64_t arg = -1;
+            for (size_t i = 0; i < cur_p->size; i++) {
+                const float p = cur_p->data[i].p;
+                if (!(p > 0.0f)) continue;
+                const double v = std::log(sm_gumbel_uniform(sk, cur_p->data[i].id)) / (double) p;
+                if (v > best) { best = v; arg = (int64_t) i; }
+            }
+            c->stats.n_evaluated += cur_p->size;
+            if (arg >= 0) {
+                c->used[hc] = (uint8_t) (u | (1u << key));
+                c->stats.n_biased++;
+                c->stats.n_key2 += key == 1;
+                cur_p->selected = arg;
+                return;
+            }
+        }
+    }
+    // unmarked step: inverse-CDF sample; r was not used for routing on this path
+    double acc = 0.0;
+    const double target = r;
+    cur_p->selected = (int64_t) cur_p->size - 1;
+    for (size_t i = 0; i < cur_p->size; i++) {
+        acc += cur_p->data[i].p;
+        if (target < acc) { cur_p->selected = (int64_t) i; break; }
+    }
+}
+
+void gm_reset(llama_sampler * smpl) {
+    auto * c = (gm_sampler_ctx *) smpl->ctx;
+    c->ring_pos = 0;
+    c->n_accepted = 0;
+    std::memset(c->ring, 0, sizeof c->ring);
+    c->used.clear();
+    c->seed_cur = gm_rng_seed(c->params.seed);
+    c->rng.seed(c->seed_cur);
+}
+
+llama_sampler * gm_clone(const llama_sampler * smpl);
+
+void gm_free(llama_sampler * smpl) {
+    delete (gm_sampler_ctx *) smpl->ctx;
+}
+
+void gm_copy_state(const llama_sampler * src, llama_sampler * dst) {
+    const auto * s = (const gm_sampler_ctx *) src->ctx;
+    auto * d = (gm_sampler_ctx *) dst->ctx;
+    std::memcpy(d->ring, s->ring, sizeof d->ring);
+    d->ring_pos   = s->ring_pos;
+    d->n_accepted = s->n_accepted;
+    d->enabled    = s->enabled;
+    d->seed_cur   = s->seed_cur;
+    d->rng        = s->rng;
+    d->used       = s->used;
+}
+
+llama_sampler_i gm_iface = {
+    /* .name              = */ gm_name,
+    /* .accept            = */ gm_accept,
+    /* .apply             = */ gm_apply,
+    /* .reset             = */ gm_reset,
+    /* .clone             = */ gm_clone,
+    /* .free              = */ gm_free,
+    /* .backend_init      = */ nullptr,
+    /* .backend_accept    = */ nullptr,
+    /* .backend_apply     = */ nullptr,
+    /* .backend_set_input = */ nullptr,
+    /* .backend_reset     = */ nullptr,
+    /* .copy_state        = */ gm_copy_state,
+};
+
+llama_sampler * gm_clone(const llama_sampler * smpl) {
+    const auto * c = (const gm_sampler_ctx *) smpl->ctx;
+    auto * n = new gm_sampler_ctx(*c);
+    return llama_sampler_init(&gm_iface, n);
+}
+
 } // namespace
 
 extern "C" {
@@ -245,8 +413,32 @@ llama_sampler * stratum_mark_sampler_init(const uint8_t * secret, size_t secret_
     return llama_sampler_init(&sm_iface, c);
 }
 
+stratum_mark_gumbel_sampler_params stratum_mark_gumbel_sampler_default_params(void) {
+    stratum_mark_gumbel_sampler_params p;
+    p.gumbel = sm_gumbel_default_params();
+    p.seed = LLAMA_DEFAULT_SEED;
+    return p;
+}
+
+llama_sampler * stratum_mark_gumbel_sampler_init(const uint8_t * secret, size_t secret_len,
+                                                 const stratum_mark_gumbel_sampler_params * params) {
+    const stratum_mark_gumbel_sampler_params p = params ? *params : stratum_mark_gumbel_sampler_default_params();
+    if (sm_gumbel_params_validate(&p.gumbel) != 0 || !secret || secret_len == 0) return nullptr;
+    auto * c = new gm_sampler_ctx();
+    c->secret.assign(secret, secret + secret_len);
+    c->params = p;
+    c->ring_pos = 0;
+    c->n_accepted = 0;
+    c->enabled = true;
+    std::memset(c->ring, 0, sizeof c->ring);
+    std::memset(&c->stats, 0, sizeof c->stats);
+    c->seed_cur = gm_rng_seed(p.seed);
+    c->rng.seed(c->seed_cur);
+    return llama_sampler_init(&gm_iface, c);
+}
+
 bool stratum_mark_sampler_set_vocab(llama_sampler * smpl, const llama_vocab * vocab) {
-    if (!stratum_mark_sampler_is(smpl) || !vocab) return false;
+    if (!smpl || smpl->iface != &sm_iface || !vocab) return false;   // Gumbel needs no special-token handling
     auto * c = (sm_sampler_ctx *) smpl->ctx;
     const int32_t n = llama_vocab_n_tokens(vocab);
     c->special.assign((size_t) std::max(n, 0), 0);
@@ -259,7 +451,7 @@ bool stratum_mark_sampler_set_vocab(llama_sampler * smpl, const llama_vocab * vo
 }
 
 bool stratum_mark_sampler_is(const llama_sampler * smpl) {
-    return smpl && smpl->iface == &sm_iface;
+    return smpl && (smpl->iface == &sm_iface || smpl->iface == &gm_iface);
 }
 
 llama_sampler * stratum_mark_sampler_find(llama_sampler * smpl) {
@@ -276,14 +468,15 @@ llama_sampler * stratum_mark_sampler_find(llama_sampler * smpl) {
 }
 
 void stratum_mark_sampler_set_enabled(llama_sampler * smpl, bool enabled) {
-    if (stratum_mark_sampler_is(smpl)) {
-        ((sm_sampler_ctx *) smpl->ctx)->enabled = enabled;
-    }
+    if (!smpl) return;
+    if (smpl->iface == &sm_iface) ((sm_sampler_ctx *) smpl->ctx)->enabled = enabled;
+    if (smpl->iface == &gm_iface) ((gm_sampler_ctx *) smpl->ctx)->enabled = enabled;
 }
 
 bool stratum_mark_sampler_get_stats(const llama_sampler * smpl, stratum_mark_sampler_stats * out) {
     if (!stratum_mark_sampler_is(smpl) || !out) return false;
-    *out = ((const sm_sampler_ctx *) smpl->ctx)->stats;
+    *out = smpl->iface == &sm_iface ? ((const sm_sampler_ctx *) smpl->ctx)->stats
+                                    : ((const gm_sampler_ctx *) smpl->ctx)->stats;
     return true;
 }
 

@@ -28,7 +28,7 @@ RUN cmake -S llama.cpp -B build -DCMAKE_BUILD_TYPE=Release \
  && cmake --build build -j"$(nproc)" --target llama-server
 # Tokenizer shim for the Python CLI, linked against the libllama built above.
 RUN S=/src/stratum-mark && I="-I$S/core/include -I$S/llama-sampler/include -Illama.cpp/include -Illama.cpp/ggml/include" \
- && gcc -O2 -fPIC -c $S/core/src/sm_crypto.c $S/core/src/sm_kgw.c $S/llama-sampler/src/sm_tok.c $I \
+ && gcc -O2 -fPIC -c $S/core/src/sm_crypto.c $S/core/src/sm_kgw.c $S/core/src/sm_gumbel.c $S/llama-sampler/src/sm_tok.c $I \
  && g++ -O2 -fPIC -std=c++17 -c $S/llama-sampler/src/sm_llama_sampler.cpp $I \
  && g++ -shared -o build/bin/libstratum_mark_llama.so *.o -Lbuild/bin -lllama -Wl,-rpath,'$ORIGIN' \
  && mkdir -p /out && cp -P build/bin/llama-server build/bin/*.so* /out/
