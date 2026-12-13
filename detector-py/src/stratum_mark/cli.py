@@ -28,6 +28,25 @@ def _fmt_p(p: float) -> str:
     return f"{p:.3e}" if p < 1e-3 else f"{p:.4f}"
 
 
+def _model_path(a) -> str | None:
+    if getattr(a, "model_gguf", None):
+        return a.model_gguf
+    if getattr(a, "ollama_model", None):
+        from .ollama_models import resolve_gguf
+
+        return str(resolve_gguf(a.ollama_model, a.ollama_models))
+    return None
+
+
+def _add_model_args(parser, required: bool) -> None:
+    g = parser.add_mutually_exclusive_group(required=required)
+    g.add_argument("--model-gguf", help="GGUF of the generating model (only the vocabulary is loaded)")
+    g.add_argument("--ollama-model", metavar="NAME[:TAG]",
+                   help="model name in a local Ollama store, e.g. qwen2.5:1.5b (reads its GGUF blob)")
+    parser.add_argument("--ollama-models", metavar="DIR",
+                        help="Ollama models directory (default: $OLLAMA_MODELS or ~/.ollama/models)")
+
+
 def cmd_detect(a) -> int:
     key = load_key(a.key_file)
     if a.tokens:
@@ -36,12 +55,14 @@ def cmd_detect(a) -> int:
         toks = data["tokens"] if isinstance(data, dict) else data
         res = detect_tokens([int(t) for t in toks], key, z_threshold=a.z_threshold, min_scored=a.min_tokens)
     else:
-        if not a.model_gguf:
-            print("error: --model-gguf is required to tokenize text (or pass --tokens)", file=sys.stderr)
+        gguf = _model_path(a)
+        if not gguf:
+            print("error: --model-gguf or --ollama-model is required to tokenize text (or pass --tokens)",
+                  file=sys.stderr)
             return 2
         from .tokenizer import GGUFTokenizer
 
-        with GGUFTokenizer(a.model_gguf) as tok:
+        with GGUFTokenizer(gguf) as tok:
             res = detect_text(_read_text(a.text), key, tok, z_threshold=a.z_threshold, min_scored=a.min_tokens)
     if a.json:
         print(json.dumps(res.to_dict(), indent=2))
@@ -61,7 +82,7 @@ def cmd_detect(a) -> int:
 def cmd_tokenize(a) -> int:
     from .tokenizer import GGUFTokenizer
 
-    with GGUFTokenizer(a.model_gguf) as tok:
+    with GGUFTokenizer(_model_path(a)) as tok:
         print(json.dumps({"tokens": tok.tokenize(_read_text(a.text))}))
     return 0
 
@@ -80,7 +101,7 @@ def main(argv=None) -> int:
 
     d = sub.add_parser("detect", help="detect a watermark in text")
     d.add_argument("--key-file", required=True)
-    d.add_argument("--model-gguf", help="GGUF of the generating model (only the vocabulary is loaded)")
+    _add_model_args(d, required=False)
     src = d.add_mutually_exclusive_group(required=True)
     src.add_argument("--text", help="text file, or - for stdin")
     src.add_argument("--tokens", help="JSON file with token ids (list or {\"tokens\": [...]})")
@@ -90,14 +111,14 @@ def main(argv=None) -> int:
     d.set_defaults(fn=cmd_detect)
 
     t = sub.add_parser("tokenize", help="tokenize text with a GGUF vocabulary")
-    t.add_argument("--model-gguf", required=True)
+    _add_model_args(t, required=True)
     t.add_argument("--text", required=True)
     t.set_defaults(fn=cmd_tokenize)
 
     a = p.parse_args(argv)
     try:
         return a.fn(a)
-    except (OSError, ValueError, RuntimeError) as e:
+    except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
 
