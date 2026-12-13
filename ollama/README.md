@@ -55,12 +55,17 @@ one request each:
 
 | Request | Verdict | z |
 |---|---|---|
-| `/api/generate` | watermarked | 10.2 |
-| `/api/chat`, streamed | watermarked | 5.1 |
-| `/v1/chat/completions` (OpenAI API) | watermarked | 10.0 |
-| `/api/chat` with `tools` | watermarked | 9.7 |
-| `/api/generate` with `"format": "json"` | not marked (by design) | 1.7 |
-| same image, no key | not watermarked | −0.7 |
+| `/api/generate` | watermarked | 11.7 |
+| `/api/chat`, streamed | watermarked | 9.8 |
+| `/v1/chat/completions` (OpenAI API) | watermarked | 9.3 |
+| `/api/chat` with `tools` | watermarked | 8.5 |
+| `/api/generate` with `"format": "json"` | not marked (by design) | 0.0 |
+| same image, no key | not watermarked | −0.9 |
+
+Over the 24 prompts of `stratum-mark-evidence probe` (12 English, 12 German, about 370 tokens each), all
+24 answers were detected (median z 9.7, lowest 7.1). The same image without a key produced 0 false
+positives in 24 answers (highest z 2.5). Report: [JSON](../evidence/examples/probe_ollama_qwen2.5-1.5b.json),
+PDF [en](../evidence/examples/probe_ollama_qwen2.5-1.5b_en.pdf) / [de](../evidence/examples/probe_ollama_qwen2.5-1.5b_de.pdf).
 
 - **Structured output** (`format: json` or a JSON schema) is unmarked by default because forced tokens carry
   little signal. Set `LLAMA_ARG_WATERMARK_GRAMMAR=1` to mark it anyway.

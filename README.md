@@ -98,8 +98,10 @@ docker exec -i ollama stratum-mark detect --key-file /keys/key.json --ollama-mod
 ```
 
 Measured with Ollama 0.40.22 and `qwen2.5:1.5b` from the Ollama registry: `/api/generate`, streamed
-`/api/chat`, `/v1/chat/completions` and chat with `tools` are all marked (z 5.1–10.2). `format: json` stays
-unmarked unless `LLAMA_ARG_WATERMARK_GRAMMAR=1` is set, and the same image without a key gives z −0.7.
+`/api/chat`, `/v1/chat/completions` and chat with `tools` are all marked (z 8.5–11.7). Over 24 prompts
+(English and German), 24 of 24 answers were detected and 0 of 24 unmarked answers were flagged
+([report](evidence/examples/probe_ollama_qwen2.5-1.5b_en.pdf)). `format: json` stays unmarked unless
+`LLAMA_ARG_WATERMARK_GRAMMAR=1` is set.
 Details, limits and how to build it: [ollama/README.md](ollama/README.md).
 
 ## Benchmark results
