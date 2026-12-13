@@ -133,6 +133,9 @@ footer { border-top: 1px solid var(--line); padding: 32px max(5vw, 16px) 44px; c
 footer .in { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
 footer nav a { color: var(--soft); }
 .legal { max-width: 760px; }
+.legal h2 { font-size: 1.15rem; margin: 32px 0 8px; max-width: none; }
+.legal p, .legal li { line-height: 1.6; }
+.fill { background: rgba(255, 196, 0, .18); border-bottom: 1px dashed currentColor; padding: 0 3px; }
 .placeholder { border: 1px dashed var(--dusk); border-radius: 10px; padding: 20px; color: var(--soft); margin-top: 24px; }
 
 @media (max-width: 900px) {
