@@ -127,6 +127,12 @@ Ranges are over Q4_0, Q4_K_M, Q8_0 and F16 (Gemma: BF16).
   with 50 % of tokens replaced.
 - **δ depends on the model.** Confident models such as Gemma-3-1B need δ ≈ 3
   ([delta sweep](bench/results/raw/desktop-sweeps/gemma-3-1b-it-Q4_0-delta/README.md)).
+- **No repetition loops.** A plain KGW bias can lock a model into a loop whose transitions happen to be
+  green. The sampler therefore does not bias a (context, token) pair that the answer already contains,
+  which the detector would not count anyway. End and control tokens keep their probability. At temperature
+  0.3, loops went from 6 of 32 answers to 0, and median z rose from 6.8 to 7.1. At 0.7, z rose from 7.7 to
+  8.5. All answers still end by themselves ([measurement](bench/results/raw/desktop-sweeps/qwen2.5-1.5b-Q4_K_M-repeats/README.md)).
+  The table above was measured before this change.
 
 ![Detection rate by length, per model and quantization](bench/results/tpr_by_length_desktop.png)
 
