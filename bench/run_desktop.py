@@ -64,6 +64,8 @@ def main() -> int:
     ap.add_argument("--no-ppl", action="store_true")
     ap.add_argument("--ppl-only", action="store_true", help="only oracle perplexity for existing results (e.g. phones)")
     ap.add_argument("--out", default=str(HERE / "results" / "raw"))
+    ap.add_argument("--gumbel-key-file", help="also generate with this gumbel key (gwm.jsonl)")
+    ap.add_argument("--only", nargs="*", choices=["wm", "gwm", "plain"], help="generate only these conditions")
     a = ap.parse_args()
 
     cfg = json.load(open(HERE / "models.json"))
@@ -101,7 +103,12 @@ def main() -> int:
         d.mkdir(parents=True, exist_ok=True)
         (d / "model.json").write_text(json.dumps({"model": name, "quant": q, "file": path.name,
                                                   "size_bytes": path.stat().st_size, "device": a.device}))
-        for cond, extra in (("wm", ["--key-file", a.key_file]), ("plain", ["--no-watermark"])):
+        conds = [("wm", ["--key-file", a.key_file]), ("plain", ["--no-watermark"])]
+        if a.gumbel_key_file:
+            conds.insert(1, ("gwm", ["--key-file", a.gumbel_key_file]))
+        if a.only:
+            conds = [c for c in conds if c[0] in a.only]
+        for cond, extra in conds:
             f = d / f"{cond}.jsonl"
             if n_lines(f) >= n:
                 continue
@@ -120,7 +127,7 @@ def main() -> int:
 
     for name, q, path in jobs:
         d = out_root / name / q
-        for cond in ("wm", "plain"):
+        for cond in ("wm", "gwm", "plain"):
             src, dst = d / f"{cond}.jsonl", d / f"ppl_{cond}.jsonl"
             if not src.exists() or n_lines(dst) >= n_lines(src):
                 continue

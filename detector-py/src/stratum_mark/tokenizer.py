@@ -50,6 +50,13 @@ def _load():
                                        ctypes.c_char_p, ctypes.c_int32, ctypes.c_bool, ctypes.c_bool]
         lib.smt_meta.restype = ctypes.c_int32
         lib.smt_meta.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t]
+        if hasattr(lib, "smt_lm_load"):
+            lib.smt_lm_load.restype = ctypes.c_void_p
+            lib.smt_lm_load.argtypes = [ctypes.c_char_p, ctypes.c_int32, ctypes.c_int32]
+            lib.smt_lm_free.argtypes = [ctypes.c_void_p]
+            lib.smt_lm_token_probs.restype = ctypes.c_int32
+            lib.smt_lm_token_probs.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int32), ctypes.c_int32,
+                                               ctypes.POINTER(ctypes.c_float)]
         _lib = lib
     return _lib
 
@@ -111,3 +118,46 @@ class GGUFTokenizer:
         buf = ctypes.create_string_buffer(1024)
         n = self._lib.smt_meta(self._h, key.encode(), buf, 1024)
         return buf.value.decode("utf-8", errors="replace") if n >= 0 else None
+
+
+class GGUFModel:
+    """Full CPU load of a GGUF model, for per-token probabilities (weighted gumbel detection).
+
+    Use the generating model, or a smaller one with the same tokenizer. The text is scored
+    without its prompt (the detector does not have it), conditioned on BOS only."""
+
+    def __init__(self, gguf_path: str, n_ctx: int = 2048, n_threads: int = 0):
+        self._lib = _load()
+        if not hasattr(self._lib, "smt_lm_load"):
+            raise RuntimeError("libstratum_mark_llama is too old for model weighting; rebuild it")
+        if not os.path.exists(gguf_path):
+            raise FileNotFoundError(gguf_path)
+        self.path = gguf_path
+        self._h = self._lib.smt_lm_load(os.fsencode(gguf_path), n_ctx, n_threads)
+        if not self._h:
+            raise RuntimeError(f"failed to load model {gguf_path}")
+
+    def token_probs(self, tokens: list[int]) -> list[float]:
+        n = len(tokens)
+        arr = (ctypes.c_int32 * max(n, 1))(*tokens)
+        out = (ctypes.c_float * max(n, 1))()
+        if self._lib.smt_lm_token_probs(self._h, arr, n, out) < 0:
+            raise RuntimeError("model evaluation failed")
+        return list(out[:n])
+
+    def close(self):
+        if self._h:
+            self._lib.smt_lm_free(self._h)
+            self._h = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()

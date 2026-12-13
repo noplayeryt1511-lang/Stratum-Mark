@@ -55,9 +55,11 @@ def test_key_roundtrip(tmp_path):
 
 def test_bad_key_rejected(tmp_path):
     p = tmp_path / "k.json"
-    p.write_text(json.dumps({"scheme": "gumbel", "version": 1, "key_id": "x", "secret": "00" * 32}))
-    with pytest.raises(ValueError):
-        load_key(str(p))
+    for bad in ({"scheme": "unigram", "version": 1}, {"scheme": "gumbel", "version": 2},
+                {"scheme": "gumbel", "version": 1, "params": {"alpha": 0.7}}):
+        p.write_text(json.dumps({**bad, "key_id": "x", "secret": "00" * 32}))
+        with pytest.raises(ValueError):
+            load_key(str(p))
 
 
 @pytest.mark.parametrize("h", [1, 2, 3])

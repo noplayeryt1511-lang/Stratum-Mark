@@ -1,0 +1,12 @@
+{
+  "scheme": "gumbel",
+  "version": 1,
+  "key_id": "bench-public-gumbel-v1",
+  "secret": "dab389008a0e4b7cd96674e59ea717af5674820e86ae47fe060962fec6485031",
+  "params": {
+    "alpha": 0.1,
+    "h": 3
+  },
+  "created": "2026-12-13T00:00:00+00:00",
+  "_note": "PUBLIC benchmark key. Do not use in production."
+}
