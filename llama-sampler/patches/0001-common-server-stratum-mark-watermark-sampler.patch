@@ -27,7 +27,7 @@ index c454f6bb3..44dacbe5e 100644
      include(ExternalProject)
      set(LLGUIDANCE_SRC ${CMAKE_BINARY_DIR}/llguidance/source)
 diff --git a/common/arg.cpp b/common/arg.cpp
-index bd8b7c4e9..872d49834 100644
+index bd8b7c4e9..69191552e 100644
 --- a/common/arg.cpp
 +++ b/common/arg.cpp
 @@ -2264,6 +2264,37 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
@@ -60,7 +60,7 @@ index bd8b7c4e9..872d49834 100644
 +    ).set_env("LLAMA_ARG_WATERMARK_KEY").set_sampling());
 +    add_opt(common_arg(
 +        {"--watermark-grammar"},
-+        "also watermark grammar / JSON-schema constrained output (default: off, such output is left unmarked)",
++        "also watermark grammar / JSON-schema constrained output (default: off, such output is left unmarked; lazy tool-call grammars keep the watermark)",
 +        [](common_params & params) {
 +            params.sampling.watermark_with_grammar = true;
 +        }
@@ -89,7 +89,7 @@ index 6f13389fd..b320e3918 100644
      std::string print() const;
  };
 diff --git a/common/sampling.cpp b/common/sampling.cpp
-index 078bfd984..789ad2da9 100644
+index 078bfd984..b0ad6adfe 100644
 --- a/common/sampling.cpp
 +++ b/common/sampling.cpp
 @@ -16,6 +16,10 @@
@@ -103,14 +103,16 @@ index 078bfd984..789ad2da9 100644
  // the ring buffer works similarly to std::deque, but with a fixed capacity
  // TODO: deduplicate with llama-impl.h
  template<typename T>
-@@ -349,6 +353,29 @@ struct common_sampler * common_sampler_init(
+@@ -349,6 +353,31 @@ struct common_sampler * common_sampler_init(
          }
      }
  
 +#ifdef LLAMA_STRATUM_MARK
 +    // watermark first: it biases full-vocabulary logits before truncation/temperature
 +    if (!params.watermark_secret.empty()) {
-+        if (grmr && !params.watermark_with_grammar) {
++        // a lazy grammar (tool calls) only constrains the output after its trigger, so free text
++        // before it is marked as usual; a grammar that constrains everything needs the opt-in
++        if (grmr && !params.grammar_lazy && !params.watermark_with_grammar) {
 +            LOG_DBG("%s: grammar active, watermark disabled for this request\n", __func__);
 +        } else {
 +            stratum_mark_sampler_params wp = stratum_mark_sampler_default_params();
@@ -134,7 +136,7 @@ index 078bfd984..789ad2da9 100644
  
          bool use_adaptive_p = false; // see below
 diff --git a/tools/server/server-task.cpp b/tools/server/server-task.cpp
-index 9ba5faba4..6dafc00f7 100644
+index 9ba5faba4..f93724596 100644
 --- a/tools/server/server-task.cpp
 +++ b/tools/server/server-task.cpp
 @@ -129,6 +129,11 @@ json task_params::to_json(bool only_metrics) const {
@@ -145,7 +147,7 @@ index 9ba5faba4..6dafc00f7 100644
 +                                          {"scheme", "kgw"}, {"version", 1}, {"key_id", sampling.watermark_key_id},
 +                                          {"gamma", sampling.watermark_gamma}, {"delta", sampling.watermark_delta},
 +                                          {"h", sampling.watermark_h},
-+                                          {"active", common_grammar_value(sampling.grammar).empty() || sampling.watermark_with_grammar}}},
++                                          {"active", common_grammar_value(sampling.grammar).empty() || sampling.grammar_lazy || sampling.watermark_with_grammar}}},
          {"grammar_lazy",              sampling.grammar_lazy},
          {"grammar_triggers",          grammar_triggers},
          {"preserved_tokens",          sampling.preserved_tokens},
