@@ -9,8 +9,10 @@ flowchart TB
     subgraph core["core/ (pure C, no dependencies)"]
         crypto["SHA-256 · HMAC-SHA256 · SipHash-2-4"]
         kgw["KGW v1: context key · green(v) · bias · score"]
+        gmb["Gumbel v1 (default): dual key · uniform(v) · score · saddlepoint p"]
         vec["testvectors/kgw_v1.json"]
         crypto --> kgw
+        crypto --> gmb
         kgw -. generates .-> vec
     end
 
@@ -35,7 +37,9 @@ flowchart TB
     bench["bench/<br/>TPR · FPR · PPL · tok/s · robustness"]
 
     kgw --> sampler
+    gmb --> sampler
     kgw --> android
+    gmb --> android
     vec -. "same vectors" .-> py
     kgw --> bench
     sampler --> bench
@@ -45,15 +49,82 @@ flowchart TB
 
 1. **Key.** A key file (`stratum-mark keygen`, `POST /v1/keys`, or the Android
    `KeyVault`) holds `scheme`, `version`, `key_id`, the parameters
-   (γ, δ, h) and a 32-byte secret. Only the fingerprint
+   (`gumbel`: α, h; `kgw`: γ, δ, h) and a 32-byte secret. New keys default to
+   `gumbel`. Only the fingerprint
    `sha256("stratum-mark/fingerprint/" ‖ secret)[:16]` ever leaves the holder.
-2. **Generation.** The `stratum-mark` sampler sits in the llama.cpp sampler
-   chain *before* top-k / top-p / temperature. For each position it derives the
-   context key from the previous h token ids and adds δ to the logits of the
-   green tokens. It sees only token ids and logits, never text.
+2. **Generation.** `gumbel`: the `stratum-mark-gumbel` sampler replaces the final
+   `dist` sampler at the end of the chain; it picks the token from the
+   distribution that top-k / top-p / temperature left over. `kgw`: the
+   `stratum-mark` sampler sits *before* top-k / top-p / temperature and adds δ to
+   the logits of the green tokens. Both derive a context key from the previous h
+   token ids and see only token ids and logits, never text.
 3. **Detection.** The text is tokenized with the vocabulary of the generating
    model (the vocabulary only, not the weights). The tokens are scored against
-   the key, and the result is z, p, T and a verdict.
+   the key, and the result is z, p, T and a verdict. For `gumbel`, the detector
+   can optionally weight each token by its probability under the model
+   (`--weighted`), which needs the weights, not only the vocabulary.
+
+## Scheme: Gumbel v1 (default)
+
+After Aaronson's Gumbel-max watermark (2022) and Fernandez et al., *Three Bricks
+to Consolidate Watermarks for LLMs* (2023), with the dual-key routing of Meta's
+TextSeal (2026). Implemented from the papers.
+
+```
+key_j(ctx) = HMAC-SHA256(secret, "SMGMB1" ‖ u8(j) ‖ u32le(h) ‖ u32le(t[i-h]) … )[0..16)
+u_j(v)     = ((SipHash-2-4(key_j, u32le(v)) >> 12) + 0.5) · 2⁻⁵²      ∈ (0, 1)
+
+generation:  j = 1 with probability α, else 0 (drawn from the sampler's own RNG)
+             token = argmax_v  log(u_j(v)) / p(v)      p = final distribution
+detection:   for unique (context, token) pairs after position h:
+             s = (1−α)·(−ln(1−u₀)) + α·(−ln(1−u₁))
+             S = Σ w·s,  p = P(S ≥ S_obs | H0) by saddlepoint, z = Φ⁻¹(1−p)
+             verdict: T < 50 → insufficient; z ≥ 4 → watermarked
+```
+
+Defaults: α = 0.1, h = 3, z threshold 4.
+
+**Distortion-free.** For a fixed context and key, argmax log(u)/p picks token v
+with probability exactly p(v) (Gumbel-max trick). Over keys, the output
+distribution equals the model's. There is no bias to tune, no perplexity cost
+and no effect on stop decisions, tool calls or special tokens. Sampling costs
+the same as plain `dist` (0.13 ms/token on Qwen2.5-1.5B; KGW 0.5–0.8).
+
+**Diversity.** Plain Gumbel-max is deterministic for a given context: the same
+prompt gives the same answer. Two mechanisms keep answers varied:
+
+- *Dual key.* With probability α the second key is used. Both keys are scored,
+  weighted (1−α, α), so this costs little power.
+- *Repeated context.* The sampler tracks which (context) it has already used in
+  this generation. The second occurrence takes the other key, the third and
+  later are sampled unmarked from the sampler's RNG. Detection scores each
+  (context, token) pair once, so repeats carry no signal anyway, and repetition
+  loops are not reinforced.
+
+**p-value.** Under H0, −ln(1−u) is Exp(1), so S is a weighted sum of
+exponentials with scales w(1−α) and wα. The p-value is the Lugannani–Rice
+saddlepoint approximation of that sum (Edgeworth with exact skewness near the
+mean). A Gamma moment match, as in TextSeal, is slightly liberal in the tail:
+at z ≥ 3.5 in 60k simulated null texts, Gamma gave 20 hits for 14 expected,
+the saddlepoint 11. z is reported as the normal equivalent of p, so the
+threshold 4 means the same FPR as for KGW.
+
+**Weighting.** Low-entropy tokens carry almost no signal: if p(v) ≈ 1 the token
+is chosen regardless of u. With `--weighted`, each token gets the weight
+w = ψ(1 + 1/p) + γ_E − 1, the expected excess score under H1 for a token of
+probability p, i.e. the locally most powerful linear weight (capped at 3,
+floor 0.05). p comes from the model at temperature 1 on the text alone, without
+the prompt. A smaller model of the same family works as a proxy. TextSeal uses
+a heuristic entropy weight; this weight is derived from the score's
+distribution. Weights depend only on the text, never on the key, so the H0
+p-value stays exact. Median z at 256 tokens (Qwen2.5-1.5B): 6.4 unweighted,
+8.5 with Qwen2.5-0.5B as proxy, 9.4 with the generating model.
+
+**Limits.** Greedy decoding, mirostat and adaptive-p do not end in `dist`; with
+those samplers the output stays unmarked and the patch logs a warning.
+Gumbel needs some entropy: below about 128 tokens of low-temperature text,
+detection drops faster than for KGW (see `bench/results/schemes_desktop.md`).
+Quantization behaves as for KGW: u depends on the key and the token ids only.
 
 ## Scheme: KGW v1
 
@@ -133,15 +204,16 @@ old keys and reports stay valid; `sm-generate --bias-special` reproduces the
 previous behaviour for comparison.
 
 **Versioning.** Every key, every detection result and every evidence report
-carries `scheme`, `version` and `key_id`. A new scheme (for example a
-distortion-free one) is added as a new `scheme` value next to `kgw`. Existing
-keys and reports stay valid.
+carries `scheme`, `version` and `key_id`. `gumbel` was added this way next to
+`kgw`; existing KGW keys and reports stay valid, and the detector, API, evidence
+reports and Android SDK handle both.
 
 ## Interaction with llama.cpp features
 
 | Feature | Behaviour |
 |---|---|
-| Sampler chain | `stratum-mark` is inserted after logit-bias, before top-k/top-p/temp. |
+| Sampler chain | `kgw`: `stratum-mark` is inserted after logit-bias, before top-k/top-p/temp. `gumbel`: `stratum-mark-gumbel` replaces `dist` at the end. |
+| Greedy / mirostat / adaptive-p | `gumbel` cannot mark these (no final `dist`); the output stays unmarked with a warning. `kgw` works with all of them. |
 | Backend (GPU) sampling | The watermark sampler is CPU only. The patch disables backend sampling while a key is set. |
 | Tool calls (lazy grammar) | Marked. A lazy grammar only constrains output after its trigger, so the free text before it is marked as usual (measured through Ollama: z 9.7). |
 | Grammar / JSON mode | The watermark is **off** by default for grammar-constrained output, because forced tokens carry no signal and a δ bias can fight the grammar. `--watermark-grammar` turns it on; JSON was then still detected (z 3.9 at 63 tokens, so longer outputs are needed). |
@@ -150,7 +222,7 @@ keys and reports stay valid.
 
 ## Threat model (short)
 
-KGW detects *unmodified or lightly edited* outputs of a model run with the key.
+Both schemes detect *unmodified or lightly edited* outputs of a model run with the key.
 It is not designed to survive deliberate paraphrasing by another model. The
 bench quantifies robustness against 10 / 25 / 50 % token replacement. Whoever
 holds the key can detect, and also forge; keys therefore stay with the operator
