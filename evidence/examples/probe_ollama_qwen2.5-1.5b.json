@@ -1,0 +1,490 @@
+{
+  "report_type": "stratum-mark/evidence",
+  "report_version": 1,
+  "created_utc": "2026-12-13T10:26:39+00:00",
+  "operator": "Stratum Mark (test)",
+  "system": "Ollama 0.40.22, stratum-mark-ollama image, CPU",
+  "device": "",
+  "model": {
+    "file": "sha256-183715c435899236895da3869489cc30ac241476b4971a20285b1a462818a5b4",
+    "sha256": "183715c435899236895da3869489cc30ac241476b4971a20285b1a462818a5b4",
+    "name": "Qwen2.5 1.5B Instruct",
+    "architecture": "qwen2",
+    "quantization": "Q4_K_M",
+    "n_vocab": 151936
+  },
+  "watermark": {
+    "scheme": "kgw",
+    "version": 1,
+    "key_id": "ollama-e2e",
+    "key_fingerprint": "0312b2f77f272e17",
+    "params": {
+      "gamma": 0.25,
+      "delta": 2.0,
+      "h": 1
+    }
+  },
+  "detection": {
+    "z_threshold": 4.0,
+    "theoretical_fpr": 3.1671241833119965e-05,
+    "min_scored_tokens": 50,
+    "marked": {
+      "n_texts": 24,
+      "n_conclusive": 24,
+      "n_insufficient": 0,
+      "n_detected": 24,
+      "rate": 1.0,
+      "rate_ci95": [
+        0.8620194241710247,
+        1.0
+      ],
+      "z_median": 9.942885959210022,
+      "z_min": 5.208641233836792,
+      "z_max": 14.810452219614866,
+      "tokens_median": 394.5
+    },
+    "control": {
+      "n_texts": 24,
+      "n_conclusive": 24,
+      "n_insufficient": 0,
+      "n_detected": 0,
+      "rate": 0.0,
+      "rate_ci95": [
+        0.0,
+        0.13798057582897535
+      ],
+      "z_median": 0.3354488999714809,
+      "z_min": -1.5342910298305388,
+      "z_max": 1.280928061613581,
+      "tokens_median": 389.5
+    }
+  },
+  "collection": {
+    "source": "endpoint",
+    "prompt_set": "builtin-v1",
+    "prompt_set_sha256": "4c4ea2b597023d19c813305d77c6a68cf33c34fac99b139b198b5266ed01623c",
+    "marked": {
+      "endpoint": "http://localhost:11434",
+      "api_model": "qwen2.5:1.5b",
+      "n_prompts": 24,
+      "max_tokens": 400,
+      "temperature": null,
+      "started_utc": "2026-12-13T10:11:33+00:00",
+      "seconds": 467.7
+    },
+    "control": {
+      "endpoint": "http://localhost:11435",
+      "api_model": "qwen2.5:1.5b",
+      "n_prompts": 24,
+      "max_tokens": 400,
+      "temperature": null,
+      "started_utc": "2026-12-13T10:19:21+00:00",
+      "seconds": 437.8
+    }
+  },
+  "per_text": {
+    "marked": [
+      {
+        "n_tokens": 389,
+        "n_scored": 235,
+        "n_green": 98,
+        "z_score": 5.912962080664469,
+        "p_value": 1.6800477757341634e-09,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 400,
+        "n_scored": 312,
+        "n_green": 167,
+        "z_score": 11.636224018198918,
+        "p_value": 1.3484662886954221e-31,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 400,
+        "n_scored": 317,
+        "n_green": 163,
+        "z_score": 10.863119288352486,
+        "p_value": 8.637287847995056e-28,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 379,
+        "n_scored": 339,
+        "n_green": 139,
+        "z_score": 6.804547614641353,
+        "p_value": 5.068362948685638e-12,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 268,
+        "n_scored": 247,
+        "n_green": 109,
+        "z_score": 6.943088486602596,
+        "p_value": 1.9180947947306526e-12,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 347,
+        "n_scored": 266,
+        "n_green": 106,
+        "z_score": 5.5931393706978305,
+        "p_value": 1.1150007007293277e-08,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 391,
+        "n_scored": 348,
+        "n_green": 171,
+        "z_score": 10.398938937914906,
+        "p_value": 1.2535464323382298e-25,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 339,
+        "n_scored": 270,
+        "n_green": 135,
+        "z_score": 9.486832980505138,
+        "p_value": 1.1908000821981585e-21,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 400,
+        "n_scored": 310,
+        "n_green": 134,
+        "z_score": 7.4108319443586685,
+        "p_value": 6.275477494701907e-14,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 364,
+        "n_scored": 279,
+        "n_green": 135,
+        "z_score": 9.0214797441547,
+        "p_value": 9.27827794514803e-20,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 332,
+        "n_scored": 292,
+        "n_green": 155,
+        "z_score": 11.082093005751569,
+        "p_value": 7.662381871496696e-29,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 383,
+        "n_scored": 260,
+        "n_green": 122,
+        "z_score": 8.163709564049535,
+        "p_value": 1.6244476801895162e-16,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 398,
+        "n_scored": 324,
+        "n_green": 180,
+        "z_score": 12.701705922171767,
+        "p_value": 2.8927332597571243e-37,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 400,
+        "n_scored": 346,
+        "n_green": 192,
+        "z_score": 13.098265045652637,
+        "p_value": 1.684351439477573e-39,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 400,
+        "n_scored": 238,
+        "n_green": 109,
+        "z_score": 7.409963766794686,
+        "p_value": 6.316696409766051e-14,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 398,
+        "n_scored": 318,
+        "n_green": 168,
+        "z_score": 11.461173175815716,
+        "p_value": 1.033479084247181e-30,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 400,
+        "n_scored": 103,
+        "n_green": 52,
+        "z_score": 5.973241301880029,
+        "p_value": 1.1629274154119665e-09,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 400,
+        "n_scored": 330,
+        "n_green": 199,
+        "z_score": 14.810452219614866,
+        "p_value": 6.269692888149761e-50,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 122,
+        "n_scored": 118,
+        "n_green": 54,
+        "z_score": 5.208641233836792,
+        "p_value": 9.511426281864607e-08,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 398,
+        "n_scored": 338,
+        "n_green": 193,
+        "z_score": 13.629212158562812,
+        "p_value": 1.3423141144807144e-42,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 401,
+        "n_scored": 307,
+        "n_green": 147,
+        "z_score": 9.259264808781062,
+        "p_value": 1.0292231735740978e-20,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 375,
+        "n_scored": 348,
+        "n_green": 199,
+        "z_score": 13.865251917219874,
+        "p_value": 5.143216315396047e-44,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 351,
+        "n_scored": 277,
+        "n_green": 145,
+        "z_score": 10.510953544009798,
+        "p_value": 3.8455959912622454e-26,
+        "verdict": "watermarked"
+      },
+      {
+        "n_tokens": 399,
+        "n_scored": 330,
+        "n_green": 184,
+        "z_score": 12.903527041123683,
+        "p_value": 2.1497916028257295e-38,
+        "verdict": "watermarked"
+      }
+    ],
+    "control": [
+      {
+        "n_tokens": 345,
+        "n_scored": 197,
+        "n_green": 52,
+        "z_score": 0.4524795383843499,
+        "p_value": 0.3254617793016228,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 400,
+        "n_scored": 356,
+        "n_green": 81,
+        "z_score": -0.9791840981793674,
+        "p_value": 0.8362554878534805,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 400,
+        "n_scored": 333,
+        "n_green": 86,
+        "z_score": 0.348024598442583,
+        "p_value": 0.36391085501356357,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 400,
+        "n_scored": 364,
+        "n_green": 100,
+        "z_score": 1.0894095588038444,
+        "p_value": 0.13798665900686902,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 343,
+        "n_scored": 289,
+        "n_green": 68,
+        "z_score": -0.5773502691896257,
+        "p_value": 0.7181485691746134,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 274,
+        "n_scored": 238,
+        "n_green": 65,
+        "z_score": 0.8233293074216317,
+        "p_value": 0.2051603758578725,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 271,
+        "n_scored": 251,
+        "n_green": 57,
+        "z_score": -0.8381665946408541,
+        "p_value": 0.7990314271962708,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 366,
+        "n_scored": 259,
+        "n_green": 67,
+        "z_score": 0.32287320150037885,
+        "p_value": 0.37339563618510835,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 400,
+        "n_scored": 336,
+        "n_green": 90,
+        "z_score": 0.7559289460184544,
+        "p_value": 0.22484589898444549,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 345,
+        "n_scored": 288,
+        "n_green": 81,
+        "z_score": 1.224744871391589,
+        "p_value": 0.11033568095992344,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 307,
+        "n_scored": 256,
+        "n_green": 72,
+        "z_score": 1.1547005383792517,
+        "p_value": 0.12410653949496181,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 396,
+        "n_scored": 324,
+        "n_green": 88,
+        "z_score": 0.8981004187394178,
+        "p_value": 0.18456600790812458,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 383,
+        "n_scored": 241,
+        "n_green": 57,
+        "z_score": -0.4834752021486412,
+        "p_value": 0.6856208184731851,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 400,
+        "n_scored": 350,
+        "n_green": 83,
+        "z_score": -0.5554920598635309,
+        "p_value": 0.710720930175331,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 400,
+        "n_scored": 322,
+        "n_green": 75,
+        "z_score": -0.7078383972965655,
+        "p_value": 0.7604771907079099,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 400,
+        "n_scored": 354,
+        "n_green": 76,
+        "z_score": -1.5342910298305388,
+        "p_value": 0.9375209642349858,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 400,
+        "n_scored": 234,
+        "n_green": 53,
+        "z_score": -0.830336491706037,
+        "p_value": 0.7968257192363772,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 367,
+        "n_scored": 309,
+        "n_green": 87,
+        "z_score": 1.280928061613581,
+        "p_value": 0.10010946762211675,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 204,
+        "n_scored": 192,
+        "n_green": 40,
+        "z_score": -1.3333333333333333,
+        "p_value": 0.9087887802741321,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 400,
+        "n_scored": 335,
+        "n_green": 87,
+        "z_score": 0.4100721936197327,
+        "p_value": 0.34087649486836424,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 398,
+        "n_scored": 300,
+        "n_green": 78,
+        "z_score": 0.4,
+        "p_value": 0.3445782583896758,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 398,
+        "n_scored": 347,
+        "n_green": 82,
+        "z_score": -0.5888819410050565,
+        "p_value": 0.7220297635491654,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 382,
+        "n_scored": 292,
+        "n_green": 79,
+        "z_score": 0.8108848540793832,
+        "p_value": 0.20871589946732302,
+        "verdict": "not_watermarked"
+      },
+      {
+        "n_tokens": 182,
+        "n_scored": 161,
+        "n_green": 37,
+        "z_score": -0.5915204817512771,
+        "p_value": 0.7229141320557978,
+        "verdict": "not_watermarked"
+      }
+    ]
+  },
+  "tool": {
+    "sha256": "b37dd5794615b467140c548e81202dc70a0cf0d3ead870907ff1eba43c8aa96a",
+    "files": 13,
+    "native_lib": "libstratum_mark_llama.so",
+    "detector_version": "0.1.0",
+    "evidence_version": "0.1.0",
+    "python": "3.13.18",
+    "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39"
+  },
+  "notes": "",
+  "disclaimer": {
+    "de": "Technisches Werkzeug, keine Rechtsberatung. Dieser Bericht dokumentiert die technische Markierung und Erkennbarkeit von KI-generiertem Text. Ob die Pflichten aus Art. 50 Abs. 2 der Verordnung (EU) 2024/1689 erfüllt sind, ist rechtlich gesondert zu beurteilen.",
+    "en": "Technical tool, not legal advice. This report documents the technical marking and detectability of AI-generated text. Whether the obligations of Art. 50(2) of Regulation (EU) 2024/1689 are met requires a separate legal assessment."
+  },
+  "report_sha256": "4c1d2cb5860ccde0cedb8e46cf7c3094afd495d751a91b7c82b6ed76d6f0c3cf"
+}

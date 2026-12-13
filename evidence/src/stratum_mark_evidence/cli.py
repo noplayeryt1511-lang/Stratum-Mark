@@ -85,7 +85,8 @@ def _files_main(argv) -> int:
     if missing:
         ap.error("missing: " + ", ".join("--" + m.replace("_", "-") for m in missing))
     rep = build_report(load_key(a.key_file), _gguf(a), load_texts(a.marked), load_texts(a.control),
-                       operator=a.operator, system=a.system, device=a.device, z_threshold=a.z_threshold, notes=a.notes)
+                       operator=a.operator, system=a.system, device=a.device, z_threshold=a.z_threshold, notes=a.notes,
+                       ollama_name=a.ollama_model)
     _write(rep, a)
     return 0
 
@@ -144,7 +145,8 @@ def _probe_main(argv) -> int:
     collection = {"source": "endpoint", "prompt_set": set_id, "prompt_set_sha256": prompt_set_hash(prompts),
                   "marked": rec, "control": rec_c or ({"source": "files", "n_texts": len(control)} if control else None)}
     rep = build_report(key, gguf, marked, control, operator=a.operator, system=a.system, device=a.device,
-                       z_threshold=a.z_threshold, notes=a.notes, collection=collection)
+                       z_threshold=a.z_threshold, notes=a.notes, collection=collection,
+                       ollama_name=a.ollama_model)
     del marked, control
     _write(rep, a)
     rate = rep["detection"]["marked"]["rate"]

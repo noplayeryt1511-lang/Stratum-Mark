@@ -22,7 +22,8 @@ L = {
                notes="Anmerkungen", legal="Hinweis", notmeas="nicht gemessen",
                coll="Erhebung", csrc="Quelle", cfiles="vorhandene Textdateien",
                cend="Live-Abfrage eines laufenden Systems", cep="Endpunkt (markiert)", cepc="Endpunkt (Kontrolle)",
-               capi="Modellname der API", cprompts="Prompt-Satz", cparams="Abfrage", cwhen="Beginn (UTC)",
+               capi="Modellname der API", cprompts="Prompt-Satz", cparams="Abfrage", cwhen="Beginn (UTC)", deftemp="Temperatur wie im System eingestellt",
+               ollama="Ollama-Modell",
                cprivacy="Die Antworten wurden nur im Arbeitsspeicher ausgewertet und nicht gespeichert.",
                desc=(
                    "Dieser Bericht hält fest, mit welchem Verfahren und welchen Parametern die Ausgaben des "
@@ -41,7 +42,8 @@ L = {
                legal="Notice", notmeas="not measured",
                coll="Collection", csrc="Source", cfiles="existing text files",
                cend="live queries to a running system", cep="Endpoint (marked)", cepc="Endpoint (control)",
-               capi="API model name", cprompts="Prompt set", cparams="Request", cwhen="Started (UTC)",
+               capi="API model name", cprompts="Prompt set", cparams="Request", cwhen="Started (UTC)", deftemp="temperature as configured in the system",
+               ollama="Ollama model",
                cprivacy="The answers were evaluated in memory only and not stored.",
                desc=(
                    "This report records the scheme and parameters used to mark the outputs of the model below "
@@ -83,8 +85,9 @@ def render_pdf(rep: dict, path: str, lang: str = "de") -> None:
     story += [Paragraph(t["general"], h2), kv([(t["created"], rep["created_utc"]), (t["operator"], rep["operator"] or "-"),
                                                (t["system"], rep["system"] or "-"), (t["device"], rep["device"] or "-")])]
     story += [Paragraph(t["model"], h2), kv([(t["name"], m["name"] or "-"), (t["arch"], m["architecture"] or "-"),
-                                             (t["quant"], m["quantization"] or "-"), (t["file"], m["file"]),
-                                             ("SHA-256", f"<font size=7>{m['sha256']}</font>")])]
+                                             (t["quant"], m["quantization"] or "-")]
+                                            + ([(t["ollama"], m["ollama_name"])] if m.get("ollama_name") else [])
+                                            + [(t["file"], m["file"]), ("SHA-256", f"<font size=7>{m['sha256']}</font>")])]
     p = w["params"]
     story += [Paragraph(t["wm"], h2), kv([
         (t["scheme"], f"{w['scheme']} v{w['version']} (Kirchenbauer et al. 2023, green list / red list)"),
@@ -111,7 +114,7 @@ def render_pdf(rep: dict, path: str, lang: str = "de") -> None:
     c = rep.get("collection") or {}
     if c.get("source") == "endpoint":
         mk = c["marked"]
-        temp = "default" if mk.get("temperature") is None else f"temperature {mk['temperature']:g}"
+        temp = t["deftemp"] if mk.get("temperature") is None else f"temperature {mk['temperature']:g}"
         crow = [(t["csrc"], t["cend"]), (t["cep"], mk["endpoint"]), (t["capi"], mk["api_model"]),
                 (t["cprompts"], f"{c['prompt_set']}, {mk['n_prompts']} prompts, "
                                 f"<font size=7>SHA-256 {c['prompt_set_sha256'][:16]}...</font>"),

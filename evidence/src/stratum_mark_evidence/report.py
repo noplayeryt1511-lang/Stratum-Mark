@@ -117,11 +117,14 @@ def summarize(results: list[dict]) -> dict:
 
 def build_report(key: WatermarkKey, gguf: str, marked: list[str], control: list[str], *, operator: str = "",
                  system: str = "", device: str = "", z_threshold: float = kgw.DEFAULT_Z_THRESHOLD,
-                 notes: str = "", collection: dict | None = None) -> dict:
+                 notes: str = "", collection: dict | None = None,
+                 ollama_name: str | None = None) -> dict:
     from stratum_mark.tokenizer import GGUFTokenizer
 
     with GGUFTokenizer(gguf) as tok:
         minfo = model_info(gguf, tok)
+        if ollama_name:
+            minfo["ollama_name"] = ollama_name
         res_m = [detect_tokens(tok.tokenize(t), key, z_threshold=z_threshold).to_dict() for t in marked]
         res_c = [detect_tokens(tok.tokenize(t), key, z_threshold=z_threshold).to_dict() for t in control]
     for r in res_m + res_c:      # per-text records without the text itself
