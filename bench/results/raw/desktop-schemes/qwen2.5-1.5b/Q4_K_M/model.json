@@ -1,0 +1,1 @@
+{"model": "qwen2.5-1.5b", "quant": "Q4_K_M", "file": "qwen2.5-1.5b-instruct-q4_k_m.gguf", "size_bytes": 1117320736, "device": "desktop"}
