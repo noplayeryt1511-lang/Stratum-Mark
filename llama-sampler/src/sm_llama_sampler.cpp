@@ -217,7 +217,7 @@ stratum_mark_sampler_params stratum_mark_sampler_default_params(void) {
     stratum_mark_sampler_params p;
     p.kgw = sm_kgw_default_params();
     p.skip_margin = 15.0f;
-    p.loop_ngram = 8;
+    p.loop_ngram = 0;
     return p;
 }
 

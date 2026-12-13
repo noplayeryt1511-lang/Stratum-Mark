@@ -39,8 +39,8 @@ typedef struct stratum_mark_sampler_params {
     /* Loop guard: when the last loop_ngram generated tokens already occurred verbatim in this
        sequence, the next step is sampled without bias. A repetition loop whose transitions are
        green would otherwise get +delta on every pass and lock in; the detector counts each
-       (context, token) pair once, so the loop adds no signal anyway. Default 8, at most
-       SM_LOOP_NGRAM_MAX. 0 restores the paper's behaviour (bias every step). */
+       (context, token) pair once, so the loop adds no signal anyway. Default 0 (off, the paper's
+       behaviour): measured, it did not reduce loops. At most SM_LOOP_NGRAM_MAX. */
     uint32_t loop_ngram;
 } stratum_mark_sampler_params;
 

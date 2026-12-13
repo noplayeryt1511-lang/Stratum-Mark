@@ -96,28 +96,28 @@ this directly (`bench/results/report_desktop.md`, z by quantization).
 once. This keeps repetitive text (lists, code) from inflating z in either
 direction.
 
-**Loop guard.** The paper's sampler biases every step. That rewards repetition
-loops: with h = 1, once a loop's transitions happen to be green, every further
-pass through it gets +δ. A llama-server answer with a tool list in the prompt ran
-into exactly that ("a heat pump, a heat exchanger, a heat pump, …" until the
-length limit). So when the last 8 generated tokens already occurred verbatim in
-the same answer (`loop_ngram`, default 8), the next step is sampled from the
-model's own distribution. Inside a loop nothing is lost: the detector counts
-each (context, token) pair once. Shorter repeats keep the bias. Recording starts
-with the first generated token, so an answer that quotes its prompt (RAG) is
-marked as before. `loop_ngram = 0` (`sm-generate --loop-ngram 0`) restores the
-paper's behaviour.
+**Repetition loops.** The paper's sampler biases every step. That rewards
+repetition loops: with h = 1, once a loop's transitions happen to be green, every
+further pass through it gets +δ. At temperature 0.3, 6 of 32 marked answers
+looped against 1 of 32 unmarked (Qwen2.5-1.5B). Three counter-measures were
+measured and none is on by default:
 
-Two broader rules were tried first and dropped:
-
-- Not biasing a (context, token) pair the answer already contains: this leaves
-  the earlier token at a disadvantage against the other green tokens and pushes
-  the model away from repeating itself where it naturally would. Marked text had
-  a fifth of the repeated 4-grams of unmarked text and a clearly higher
-  perplexity.
+- Not biasing a (context, token) pair the answer already contains: no loops, but
+  it leaves the earlier token at a disadvantage against the other green tokens
+  and pushes the model away from repeating itself where it naturally would.
+  Marked text had a fifth of the repeated 4-grams of unmarked text and a clearly
+  higher perplexity.
 - Not biasing any step whose context already occurred: no pressure either way,
   but with h = 1 contexts recur constantly, and detection at 512 tokens fell from
   91 % to 32 % (Llama 3.2 1B).
+- A loop guard: no bias on the step after 8 generated tokens that repeat
+  verbatim (`loop_ngram`, `sm-generate --loop-ngram 8`). Harmless for detection,
+  but 7 loops instead of 6: once the model is inside a loop it stays there
+  without help.
+
+The practical answer is the sampling setup: at temperature 0.7, loops are at the
+unmarked level (2 vs 1 of 32). A runtime repeat penalty works on top of the
+watermark as usual.
 
 **Special tokens.** End-of-generation and control tokens (`<|im_end|>`,
 `<|eot_id|>`, chat and tool-call markers) never appear in detected text: the
