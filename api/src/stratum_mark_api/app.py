@@ -10,6 +10,7 @@ import math
 import pathlib
 import re
 import threading
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -17,7 +18,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, model_validator
 
-from stratum_mark import kgw
+from stratum_mark import gumbel, kgw
 from stratum_mark.detect import detect_tokens
 from stratum_mark.keys import WatermarkKey, generate_key
 
@@ -31,9 +32,11 @@ KEY_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 class KeyCreate(BaseModel):
     key_id: str | None = Field(None, description="optional; generated when omitted")
-    gamma: float = Field(0.25, gt=0, lt=1)
-    delta: float = Field(2.0, ge=0, le=20)
-    h: int = Field(1, ge=1, le=kgw.MAX_H)
+    scheme: Literal["gumbel", "kgw"] = Field("gumbel", description="gumbel: distortion-free (default); kgw: green list")
+    alpha: float = Field(0.1, ge=0, le=0.5, description="gumbel: share of the second key")
+    gamma: float = Field(0.25, gt=0, lt=1, description="kgw: green fraction")
+    delta: float = Field(2.0, ge=0, le=20, description="kgw: logit bias")
+    h: int | None = Field(None, ge=1, le=kgw.MAX_H, description="context width (default 3 gumbel, 1 kgw)")
 
 
 class DetectRequest(BaseModel):
@@ -115,7 +118,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(422, "key_id may contain A-Z a-z 0-9 _ . - (max 64)")
         if body.key_id is not None and store.key_exists(body.key_id):
             raise HTTPException(409, "key_id already exists")
-        k = generate_key(kgw.KGWParams(gamma=body.gamma, delta=body.delta, h=body.h), key_id=body.key_id)
+        if body.scheme == "gumbel":
+            params = gumbel.GumbelParams(alpha=body.alpha, h=body.h or 3)
+        else:
+            params = kgw.KGWParams(gamma=body.gamma, delta=body.delta, h=body.h or 1)
+        k = generate_key(params, key_id=body.key_id)
         meta = store.add_key(tid, k.key_id, k.scheme, k.version, k.to_json(False)["params"], k.fingerprint, k.secret)
         log.info("key created tenant=%s key=%s", tid, k.key_id)
         # the secret is returned exactly once: it goes into the generating device / server

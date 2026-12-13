@@ -68,7 +68,7 @@ def test_auth_required(env):
 
 def test_key_lifecycle_and_isolation(env):
     c, store, A, B, _ = env
-    r = c.post("/v1/keys", json={"key_id": "acme-prod-1", "gamma": 0.25, "delta": 2.0, "h": 1}, headers=A)
+    r = c.post("/v1/keys", json={"key_id": "acme-prod-1", "scheme": "kgw", "gamma": 0.25, "delta": 2.0, "h": 1}, headers=A)
     assert r.status_code == 201
     body = r.json()
     assert body["key_file"]["secret"] and len(bytes.fromhex(body["key_file"]["secret"])) == 32
@@ -85,7 +85,7 @@ def test_key_lifecycle_and_isolation(env):
 
 def test_detect_tokens_and_revoke(env):
     c, _, A, B, _ = env
-    kf = c.post("/v1/keys", json={}, headers=A).json()["key_file"]
+    kf = c.post("/v1/keys", json={"scheme": "kgw"}, headers=A).json()["key_file"]
     key = WatermarkKey.from_json(kf)
     toks = simulate(key)
     r = c.post("/v1/detect", json={"tokens": toks}, headers=A).json()
@@ -94,7 +94,7 @@ def test_detect_tokens_and_revoke(env):
     # other tenant has no keys
     assert c.post("/v1/detect", json={"tokens": toks}, headers=B).status_code == 404
     # second key -> both tested, FPR Bonferroni-adjusted
-    c.post("/v1/keys", json={}, headers=A)
+    c.post("/v1/keys", json={"scheme": "kgw"}, headers=A)
     r2 = c.post("/v1/detect", json={"tokens": toks}, headers=A).json()
     assert r2["keys_tested"] == 2 and r2["false_positive_rate"] == pytest.approx(2 * kgw.p_value_from_z(4.0))
     assert c.delete(f"/v1/keys/{key.key_id}", headers=A).json()["revoked"]
@@ -104,7 +104,7 @@ def test_detect_tokens_and_revoke(env):
 
 def test_validation(env):
     c, _, A, _, _ = env
-    c.post("/v1/keys", json={}, headers=A)
+    c.post("/v1/keys", json={"scheme": "kgw"}, headers=A)
     assert c.post("/v1/detect", json={"text": "hello"}, headers=A).status_code == 422   # no tokenizer
     assert c.post("/v1/detect", json={"text": "x", "tokens": [1]}, headers=A).status_code == 422
     assert c.post("/v1/detect", json={"text": "a" * 10001, "tokenizer": "qwen2"}, headers=A).status_code == 413
@@ -114,7 +114,7 @@ def test_validation(env):
 def test_detect_text_without_logging_text(env, caplog):
     c, store, A, _, _ = env
     assert c.get("/v1/tokenizers", headers=A).json()["tokenizers"] == ["qwen2"]
-    kf = c.post("/v1/keys", json={}, headers=A).json()["key_file"]
+    kf = c.post("/v1/keys", json={"scheme": "kgw"}, headers=A).json()["key_file"]
     key = WatermarkKey.from_json(kf)
     from stratum_mark.tokenizer import GGUFTokenizer
 
@@ -132,3 +132,17 @@ def test_detect_text_without_logging_text(env, caplog):
     rows = store._db.execute("SELECT * FROM detections").fetchall()
     assert rows and all(secret_marker not in str(tuple(r)) for r in rows)
     assert rows[-1]["text_hmac"] == store.text_hmac(secret_marker + text)
+
+
+def test_gumbel_key_default(env):
+    c, _, A, _, _ = env
+    r = c.post("/v1/keys", json={"key_id": "acme-gumbel"}, headers=A)
+    assert r.status_code == 201
+    kf = r.json()["key_file"]
+    assert kf["scheme"] == "gumbel" and kf["params"] == {"alpha": 0.1, "h": 3}
+    # unmarked random tokens: not detected with the gumbel key
+    import random
+    rng = random.Random(4)
+    toks = [rng.randrange(1000, 20000) for _ in range(300)]
+    d = c.post("/v1/detect", json={"tokens": toks, "key_id": "acme-gumbel"}, headers=A).json()
+    assert d["verdict"] == "not_watermarked" and d["scheme"] == "gumbel"

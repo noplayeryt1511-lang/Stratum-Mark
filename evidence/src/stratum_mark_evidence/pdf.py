@@ -13,7 +13,9 @@ L = {
     "de": dict(title="Nachweis: Markierung KI-generierter Texte", sub="Stratum Mark - technischer Prüfbericht",
                general="Allgemein", created="Erstellt (UTC)", operator="Betreiber", system="System / Produkt",
                device="Gerät", model="Modell", file="Datei", name="Name", arch="Architektur", quant="Quantisierung",
-               wm="Wasserzeichen", scheme="Verfahren", key="Schlüssel-ID", fp="Schlüssel-Fingerprint",
+               wm="Wasserzeichen", scheme="Verfahren",
+               gumbel_desc="Gumbel-Max mit zwei Schlüsseln, verändert die Textverteilung nicht",
+               weighted="Erkennung gewichtet mit den Token-Wahrscheinlichkeiten des Modells", key="Schlüssel-ID", fp="Schlüssel-Fingerprint",
                params="Parameter", det="Erkennung", thr="Schwelle", tfpr="Theoretische Falsch-Positiv-Rate",
                minok="Mindestanzahl bewerteter Tokens", res="Messergebnis", set_="Textmenge", n="Texte",
                rate="Erkennungsrate", ci="95%-KI", zmed="z (Median)", ins="unzureichend<br/>(&lt; 50 Tokens)",
@@ -33,7 +35,9 @@ L = {
     "en": dict(title="Evidence: marking of AI-generated text", sub="Stratum Mark - technical test report",
                general="General", created="Created (UTC)", operator="Operator", system="System / product",
                device="Device", model="Model", file="File", name="Name", arch="Architecture", quant="Quantization",
-               wm="Watermark", scheme="Scheme", key="Key ID", fp="Key fingerprint", params="Parameters",
+               wm="Watermark", scheme="Scheme",
+               gumbel_desc="Gumbel-max with two keys, leaves the text distribution unchanged",
+               weighted="detection weighted by the model's token probabilities", key="Key ID", fp="Key fingerprint", params="Parameters",
                det="Detection", thr="Threshold", tfpr="Theoretical false-positive rate",
                minok="Minimum scored tokens", res="Measured result", set_="Text set", n="Texts",
                rate="Detection rate", ci="95% CI", zmed="z (median)", ins="insufficient<br/>(&lt; 50 tokens)",
@@ -89,10 +93,16 @@ def render_pdf(rep: dict, path: str, lang: str = "de") -> None:
                                             + ([(t["ollama"], m["ollama_name"])] if m.get("ollama_name") else [])
                                             + [(t["file"], m["file"]), ("SHA-256", f"<font size=7>{m['sha256']}</font>")])]
     p = w["params"]
+    if w["scheme"] == "gumbel":
+        scheme_desc = f"gumbel v{w['version']} ({t['gumbel_desc']})"
+        params_desc = f"alpha = {p['alpha']}, h = {p['h']}" + (f"; {t['weighted']}" if w.get("detection_weighted_by_model") else "")
+    else:
+        scheme_desc = f"{w['scheme']} v{w['version']} (Kirchenbauer et al. 2023, green list / red list)"
+        params_desc = f"gamma = {p['gamma']}, delta = {p['delta']}, h = {p['h']}"
     story += [Paragraph(t["wm"], h2), kv([
-        (t["scheme"], f"{w['scheme']} v{w['version']} (Kirchenbauer et al. 2023, green list / red list)"),
+        (t["scheme"], scheme_desc),
         (t["key"], w["key_id"]), (t["fp"], w["key_fingerprint"]),
-        (t["params"], f"gamma = {p['gamma']}, delta = {p['delta']}, h = {p['h']}")])]
+        (t["params"], params_desc)])]
     story += [Paragraph(t["det"], h2), kv([(t["thr"], f"z >= {d['z_threshold']:g}"),
                                            (t["tfpr"], f"{d['theoretical_fpr']:.2e}"),
                                            (t["minok"], d["min_scored_tokens"])])]

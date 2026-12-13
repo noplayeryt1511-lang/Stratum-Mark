@@ -37,6 +37,8 @@ def _common(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--device", default="")
     ap.add_argument("--notes", default="")
     ap.add_argument("--z-threshold", type=float, default=kgw.DEFAULT_Z_THRESHOLD)
+    ap.add_argument("--no-weights", action="store_true",
+                    help="gumbel keys: score with the key only, without loading the full model for token weights")
     ap.add_argument("--lang", choices=["de", "en"], default="de")
     ap.add_argument("--out", help="output path without extension (.json and .pdf are written)")
 
@@ -86,7 +88,7 @@ def _files_main(argv) -> int:
         ap.error("missing: " + ", ".join("--" + m.replace("_", "-") for m in missing))
     rep = build_report(load_key(a.key_file), _gguf(a), load_texts(a.marked), load_texts(a.control),
                        operator=a.operator, system=a.system, device=a.device, z_threshold=a.z_threshold, notes=a.notes,
-                       ollama_name=a.ollama_model)
+                       ollama_name=a.ollama_model, weighted=not a.no_weights)
     _write(rep, a)
     return 0
 
@@ -146,7 +148,7 @@ def _probe_main(argv) -> int:
                   "marked": rec, "control": rec_c or ({"source": "files", "n_texts": len(control)} if control else None)}
     rep = build_report(key, gguf, marked, control, operator=a.operator, system=a.system, device=a.device,
                        z_threshold=a.z_threshold, notes=a.notes, collection=collection,
-                       ollama_name=a.ollama_model)
+                       ollama_name=a.ollama_model, weighted=not a.no_weights)
     del marked, control
     _write(rep, a)
     rate = rep["detection"]["marked"]["rate"]

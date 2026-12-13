@@ -5,6 +5,7 @@ import datetime as dt
 import hashlib
 import json
 import math
+import os
 import pathlib
 import platform
 import statistics
@@ -118,15 +119,30 @@ def summarize(results: list[dict]) -> dict:
 def build_report(key: WatermarkKey, gguf: str, marked: list[str], control: list[str], *, operator: str = "",
                  system: str = "", device: str = "", z_threshold: float = kgw.DEFAULT_Z_THRESHOLD,
                  notes: str = "", collection: dict | None = None,
-                 ollama_name: str | None = None) -> dict:
-    from stratum_mark.tokenizer import GGUFTokenizer
+                 ollama_name: str | None = None, weighted: bool | None = None) -> dict:
+    """weighted (gumbel keys): weight tokens by the model's own probabilities; default on for gumbel."""
+    from stratum_mark.keys import params_json
+    from stratum_mark.tokenizer import GGUFModel, GGUFTokenizer
 
+    use_w = key.scheme == "gumbel" and (weighted is None or weighted)
     with GGUFTokenizer(gguf) as tok:
         minfo = model_info(gguf, tok)
         if ollama_name:
             minfo["ollama_name"] = ollama_name
-        res_m = [detect_tokens(tok.tokenize(t), key, z_threshold=z_threshold).to_dict() for t in marked]
-        res_c = [detect_tokens(tok.tokenize(t), key, z_threshold=z_threshold).to_dict() for t in control]
+        lm = GGUFModel(gguf) if use_w else None
+        try:
+            def det(text: str) -> dict:
+                toks = tok.tokenize(text)
+                if lm is None:
+                    return detect_tokens(toks, key, z_threshold=z_threshold).to_dict()
+                return detect_tokens(toks, key, z_threshold=z_threshold, token_probs=lm.token_probs(toks),
+                                     weighted_by=os.path.basename(gguf)).to_dict()
+
+            res_m = [det(t) for t in marked]
+            res_c = [det(t) for t in control]
+        finally:
+            if lm is not None:
+                lm.close()
     for r in res_m + res_c:      # per-text records without the text itself
         r.pop("message", None)
     rep = {
@@ -139,7 +155,8 @@ def build_report(key: WatermarkKey, gguf: str, marked: list[str], control: list[
         "model": minfo,
         "watermark": {"scheme": key.scheme, "version": key.version, "key_id": key.key_id,
                       "key_fingerprint": key.fingerprint,
-                      "params": {"gamma": key.params.gamma, "delta": key.params.delta, "h": key.params.h}},
+                      "params": params_json(key.params),
+                      "detection_weighted_by_model": use_w},
         "detection": {
             "z_threshold": z_threshold,
             "theoretical_fpr": kgw.p_value_from_z(z_threshold),

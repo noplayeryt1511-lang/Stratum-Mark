@@ -77,3 +77,38 @@ def test_report_end_to_end(tmp_path, capsys):
     rep["detection"]["marked"]["n_detected"] = 5
     (tmp_path / "tampered.json").write_text(json.dumps(rep))
     assert main(["--verify", str(tmp_path / "tampered.json")]) == 1
+
+
+@pytest.mark.skipif(not have_lib(), reason="tokenizer lib not built")
+def test_report_gumbel_key(tmp_path):
+    import math
+
+    from stratum_mark import gumbel
+    from stratum_mark.tokenizer import GGUFTokenizer
+
+    key = generate_key(gumbel.GumbelParams(), key_id="acme-gumbel-1")
+    rng = random.Random(2)
+    with GGUFTokenizer(str(VOCAB)) as tok:
+        words = [i for i in range(tok.n_vocab) if re.fullmatch(r" [a-z]{3,10}", tok.detokenize([i]) or "")][:400]
+
+        def gen(n=200):
+            toks = [rng.choice(words) for _ in range(3)]
+            while len(toks) < n:
+                cand = rng.sample(words, 20)   # uniform over 20 candidates per step
+                sk = gumbel.context_key(key.secret, 0, toks[-3:])
+                toks.append(max(cand, key=lambda t: math.log(gumbel.uniform(sk, t))))
+            return tok.detokenize(toks)
+
+        marked = [gen() for _ in range(4)]
+        control = [tok.detokenize([rng.choice(words) for _ in range(200)]) for _ in range(4)]
+    (tmp_path / "wm.jsonl").write_text("\n".join(json.dumps({"text": t}) for t in marked))
+    (tmp_path / "plain.jsonl").write_text("\n".join(json.dumps({"text": t}) for t in control))
+    save_key(key, str(tmp_path / "k.json"))
+    out = tmp_path / "report"
+    rc = main(["--key-file", str(tmp_path / "k.json"), "--model-gguf", str(VOCAB), "--marked", str(tmp_path / "wm.jsonl"),
+               "--control", str(tmp_path / "plain.jsonl"), "--out", str(out), "--no-weights"])
+    assert rc == 0
+    rep = json.loads((tmp_path / "report.json").read_text())
+    assert rep["watermark"]["scheme"] == "gumbel" and rep["watermark"]["params"] == {"alpha": 0.1, "h": 3}
+    assert rep["detection"]["marked"]["n_detected"] == 4 and rep["detection"]["control"]["n_detected"] == 0
+    assert (tmp_path / "report.pdf").stat().st_size > 1000
