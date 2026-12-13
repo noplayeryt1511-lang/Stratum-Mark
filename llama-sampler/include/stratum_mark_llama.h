@@ -27,6 +27,8 @@ extern "C" {
 #  define SM_API __attribute__((visibility("default")))
 #endif
 
+#define SM_LOOP_NGRAM_MAX 64
+
 typedef struct stratum_mark_sampler_params {
     sm_kgw_params kgw;
     /* Tokens whose logit is below (max_logit - delta - skip_margin) cannot
@@ -34,12 +36,12 @@ typedef struct stratum_mark_sampler_params {
        temperature 1, default 15 -> < 3.1e-7), so their membership is not computed. 0 disables the
        shortcut. Detection is unaffected: membership is defined for all tokens. */
     float skip_margin;
-    /* false (default): when a context comes back that already led to a generated token in
-       this sequence, that step is sampled without bias (the model's own distribution). Biasing
-       it again rewards repetition loops whose transitions are green; the detector counts each
-       (context, token) pair once, so repeats add little signal. true restores the paper's
-       behaviour (bias every step), for comparison. */
-    bool bias_repeats;
+    /* Loop guard: when the last loop_ngram generated tokens already occurred verbatim in this
+       sequence, the next step is sampled without bias. A repetition loop whose transitions are
+       green would otherwise get +delta on every pass and lock in; the detector counts each
+       (context, token) pair once, so the loop adds no signal anyway. Default 8, at most
+       SM_LOOP_NGRAM_MAX. 0 restores the paper's behaviour (bias every step). */
+    uint32_t loop_ngram;
 } stratum_mark_sampler_params;
 
 typedef struct stratum_mark_sampler_stats {
@@ -49,8 +51,7 @@ typedef struct stratum_mark_sampler_stats {
     uint64_t n_disabled;     /* apply() calls while disabled */
     uint64_t n_evaluated;    /* green-membership evaluations */
     uint64_t n_candidates;   /* candidates seen */
-    uint64_t n_repeat_unbiased; /* steps left unbiased because their context already occurred
-                                   in this sequence (bias_repeats = false) */
+    uint64_t n_loop_unbiased;   /* steps left unbiased by the loop guard (loop_ngram) */
 } stratum_mark_sampler_stats;
 
 SM_API stratum_mark_sampler_params stratum_mark_sampler_default_params(void);

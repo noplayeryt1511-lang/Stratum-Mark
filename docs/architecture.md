@@ -96,22 +96,28 @@ this directly (`bench/results/report_desktop.md`, z by quantization).
 once. This keeps repetitive text (lists, code) from inflating z in either
 direction.
 
-The sampler follows from this: when a context comes back that already led to a
-generated token in the current answer, that step is sampled from the model's own
-distribution, without bias (`bias_repeats = false`, the default). Biasing it
-again would reward repetition loops: with h = 1, once a loop's transitions
-happen to be green, every further pass through it gets +δ. A llama-server answer
-with a tool list in the prompt ran into exactly that ("a heat pump, a heat
-exchanger, a heat pump, …" until the length limit).
+**Loop guard.** The paper's sampler biases every step. That rewards repetition
+loops: with h = 1, once a loop's transitions happen to be green, every further
+pass through it gets +δ. A llama-server answer with a tool list in the prompt ran
+into exactly that ("a heat pump, a heat exchanger, a heat pump, …" until the
+length limit). So when the last 8 generated tokens already occurred verbatim in
+the same answer (`loop_ngram`, default 8), the next step is sampled from the
+model's own distribution. Inside a loop nothing is lost: the detector counts
+each (context, token) pair once. Shorter repeats keep the bias. Recording starts
+with the first generated token, so an answer that quotes its prompt (RAG) is
+marked as before. `loop_ngram = 0` (`sm-generate --loop-ngram 0`) restores the
+paper's behaviour.
 
-The whole step stays unbiased, not just the token chosen last time. Removing the
-bias only from that token leaves it at a disadvantage against the other green
-tokens, which pushes the model away from repeating itself where it naturally
-would: in a first version, marked text had a fifth of the repeated 4-grams of
-unmarked text and a clearly higher perplexity. Recording starts with the first
-generated token, so contexts from the prompt keep their bias: an answer that
-quotes its context (RAG) is marked as before. `sm-generate --bias-repeats`
-restores the paper's behaviour for comparison.
+Two broader rules were tried first and dropped:
+
+- Not biasing a (context, token) pair the answer already contains: this leaves
+  the earlier token at a disadvantage against the other green tokens and pushes
+  the model away from repeating itself where it naturally would. Marked text had
+  a fifth of the repeated 4-grams of unmarked text and a clearly higher
+  perplexity.
+- Not biasing any step whose context already occurred: no pressure either way,
+  but with h = 1 contexts recur constantly, and detection at 512 tokens fell from
+  91 % to 32 % (Llama 3.2 1B).
 
 **Special tokens.** End-of-generation and control tokens (`<|im_end|>`,
 `<|eot_id|>`, chat and tool-call markers) never appear in detected text: the

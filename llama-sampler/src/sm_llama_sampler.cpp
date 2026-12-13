@@ -25,15 +25,17 @@ struct sm_sampler_ctx {
     // the watermark, see sm_apply. Empty until stratum_mark_sampler_set_vocab().
     std::vector<uint8_t>         special;
     std::vector<std::pair<size_t, float>> special_seen;   // scratch: (index in cur_p, original logit)
-    std::vector<size_t>          live;                     // scratch: indices with logit >= cutoff
-    // Contexts that already led to a generated token in this sequence. When a context comes
-    // back, that step is sampled from the model's own distribution (no bias for any token):
-    // biasing it again would reward repetition loops whose transitions are green, and removing
-    // the bias only from the tokens chosen before would push the model away from repeating
-    // itself where it naturally would. Recording starts at the first apply(), so prompt tokens
-    // (accepted before generation) do not count.
+    std::vector<std::pair<size_t, float>> live;            // scratch: (index, original logit), candidates above the cutoff
+    // Loop guard (params.loop_ngram = L > 0): when the last L generated tokens already occurred
+    // in this sequence, the model is repeating a span verbatim and the next step is sampled
+    // without bias. A repetition loop whose transitions happen to be green would otherwise get
+    // +delta on every pass and lock in. Short repeats (phrases, list items) keep the bias.
+    // Tokens accepted before the first apply() (the prompt) do not count.
     bool                         generating;
-    std::unordered_set<uint64_t> seen;
+    bool                         in_loop;
+    uint64_t                     n_gen;
+    std::vector<int32_t>         tail;                      // ring of the last L generated tokens
+    std::unordered_set<uint64_t> ngrams;                    // hashes of the generated L-grams
 };
 
 uint64_t ctx_hash(const int32_t * ctx, uint32_t h) {
@@ -61,10 +63,16 @@ const char * sm_name(const llama_sampler * /*smpl*/) {
 void sm_accept(llama_sampler * smpl, llama_token token) {
     auto * c = (sm_sampler_ctx *) smpl->ctx;
     const uint32_t h = c->params.kgw.h;
-    if (c->generating && c->n_accepted >= h && !c->params.bias_repeats) {
-        int32_t ctx[SM_KGW_MAX_H];
-        current_ctx(c, ctx);
-        c->seen.insert(ctx_hash(ctx, h));
+    const uint32_t L = c->params.loop_ngram;
+    if (c->generating && L > 0) {
+        c->tail[c->n_gen % L] = token;
+        c->n_gen++;
+        c->in_loop = false;
+        if (c->n_gen >= L) {
+            int32_t g[SM_LOOP_NGRAM_MAX];
+            for (uint32_t i = 0; i < L; i++) g[i] = c->tail[(c->n_gen + i) % L];   // oldest .. newest
+            c->in_loop = !c->ngrams.insert(ctx_hash(g, L)).second;
+        }
     }
     c->ring[c->ring_pos] = token;
     c->ring_pos = (c->ring_pos + 1) % h;
@@ -85,23 +93,14 @@ void sm_apply(llama_sampler * smpl, llama_token_data_array * cur_p) {
         c->stats.n_no_context++;
         return;
     }
-    int32_t ctx[SM_KGW_MAX_H];
-    current_ctx(c, ctx);
-    if (!c->params.bias_repeats && c->seen.count(ctx_hash(ctx, h))) {
-        c->stats.n_repeat_unbiased++;   // see sm_sampler_ctx::seen
+    if (c->in_loop) {
+        c->stats.n_loop_unbiased++;   // see sm_sampler_ctx::in_loop
         return;
     }
+    int32_t ctx[SM_KGW_MAX_H];
+    current_ctx(c, ctx);
     uint8_t sk[16];
     sm_kgw_context_key(c->secret.data(), c->secret.size(), ctx, h, sk);
-
-    const bool keep_special = !c->special.empty();
-    float mx = -INFINITY;
-    if (c->params.skip_margin > 0.0f || keep_special) {
-        for (size_t i = 0; i < cur_p->size; i++) {
-            mx = std::max(mx, cur_p->data[i].logit);
-        }
-    }
-    const float cutoff = c->params.skip_margin > 0.0f ? mx - c->delta - c->params.skip_margin : -INFINITY;
 
     // Special tokens never appear in detected text (the detector tokenizes without parsing
     // special tokens), so biasing them adds no signal. It does change behaviour: a red
@@ -109,22 +108,32 @@ void sm_apply(llama_sampler * smpl, llama_token_data_array * cur_p) {
     // later or not at all. Instead each special token gets the factor by which the bias
     // scaled the mass of all other tokens, which keeps its probability exactly as without
     // the watermark (up to the skip_margin tail, < e^-skip_margin). Only tokens above the
-    // cutoff can be biased, so the mass is summed over those alone.
-    double mass_before = 0.0;
+    // cutoff can be biased, so the mass is summed over those alone; they are collected in
+    // the same pass that finds the maximum (against the running maximum, a superset).
+    const bool  keep_special = !c->special.empty();
+    const bool  use_margin   = c->params.skip_margin > 0.0f;
+    const float below        = use_margin ? c->delta + c->params.skip_margin : INFINITY;
+    float mx = -INFINITY;
     c->special_seen.clear();
     c->live.clear();
-    if (keep_special) {
+    if (use_margin || keep_special) {
         const size_t nv = c->special.size();
         for (size_t i = 0; i < cur_p->size; i++) {
             const llama_token id = cur_p->data[i].id;
             const float l = cur_p->data[i].logit;
+            if (l > mx) mx = l;
+            if (!keep_special) continue;
             if (id >= 0 && (size_t) id < nv && c->special[id]) {
                 c->special_seen.emplace_back(i, l);
-            } else if (l >= cutoff) {
-                c->live.push_back(i);
-                mass_before += std::exp((double) (l - mx));
+            } else if (l >= mx - below) {
+                c->live.emplace_back(i, l);
             }
         }
+    }
+    const float cutoff = use_margin ? mx - below : -INFINITY;
+    double mass_before = 0.0;
+    for (const auto & lv : c->live) {
+        if (lv.second >= cutoff) mass_before += std::exp((double) (lv.second - mx));
     }
 
     const uint64_t evaluated = sm_kgw_bias_strided(
@@ -133,8 +142,8 @@ void sm_apply(llama_sampler * smpl, llama_token_data_array * cur_p) {
 
     if (!c->special_seen.empty() && mass_before > 0.0) {
         double mass_after = 0.0;
-        for (const size_t i : c->live) {
-            mass_after += std::exp((double) (cur_p->data[i].logit - mx));
+        for (const auto & lv : c->live) {
+            if (lv.second >= cutoff) mass_after += std::exp((double) (cur_p->data[lv.first].logit - mx));
         }
         const float shift = (float) std::log(mass_after / mass_before);
         for (const auto & sp : c->special_seen) {
@@ -154,7 +163,9 @@ void sm_reset(llama_sampler * smpl) {
     c->n_accepted = 0;
     std::memset(c->ring, 0, sizeof c->ring);
     c->generating = false;
-    c->seen.clear();
+    c->in_loop = false;
+    c->n_gen = 0;
+    c->ngrams.clear();
 }
 
 llama_sampler * sm_clone(const llama_sampler * smpl);
@@ -171,7 +182,10 @@ void sm_copy_state(const llama_sampler * src, llama_sampler * dst) {
     d->n_accepted = s->n_accepted;
     d->enabled    = s->enabled;
     d->generating = s->generating;
-    d->seen       = s->seen;
+    d->in_loop    = s->in_loop;
+    d->n_gen      = s->n_gen;
+    d->tail       = s->tail;
+    d->ngrams     = s->ngrams;
 }
 
 llama_sampler_i sm_iface = {
@@ -203,14 +217,15 @@ stratum_mark_sampler_params stratum_mark_sampler_default_params(void) {
     stratum_mark_sampler_params p;
     p.kgw = sm_kgw_default_params();
     p.skip_margin = 15.0f;
-    p.bias_repeats = false;
+    p.loop_ngram = 8;
     return p;
 }
 
 llama_sampler * stratum_mark_sampler_init(const uint8_t * secret, size_t secret_len,
                                           const stratum_mark_sampler_params * params) {
     stratum_mark_sampler_params p = params ? *params : stratum_mark_sampler_default_params();
-    if (sm_kgw_params_validate(&p.kgw) != 0 || !secret || secret_len == 0 || !(p.skip_margin >= 0.0f)) {
+    if (sm_kgw_params_validate(&p.kgw) != 0 || !secret || secret_len == 0 || !(p.skip_margin >= 0.0f) ||
+        p.loop_ngram > SM_LOOP_NGRAM_MAX) {
         return nullptr;
     }
     auto * c = new sm_sampler_ctx();
@@ -222,6 +237,9 @@ llama_sampler * stratum_mark_sampler_init(const uint8_t * secret, size_t secret_
     c->n_accepted = 0;
     c->enabled   = true;
     c->generating = false;
+    c->in_loop   = false;
+    c->n_gen     = 0;
+    c->tail.assign(p.loop_ngram, 0);
     std::memset(c->ring, 0, sizeof c->ring);
     std::memset(&c->stats, 0, sizeof c->stats);
     return llama_sampler_init(&sm_iface, c);

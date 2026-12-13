@@ -175,57 +175,55 @@ static void test_tokenizer(const char * path) {
 }
 
 // A (context, token) pair that was already generated is not biased again; prompt pairs do not count.
-static void test_repeat_pairs() {
+// Loop guard: once the last loop_ngram generated tokens repeat verbatim, the next step is unbiased.
+static void test_loop_guard() {
     stratum_mark_sampler_params p = stratum_mark_sampler_default_params();
     p.skip_margin = 0.0f;
-    uint8_t sk[16];
-    int32_t ctx[1] = {42};
-    sm_kgw_context_key(KEY, sizeof KEY, ctx, 1, sk);
+    p.loop_ngram = 4;
     const uint32_t thr = sm_kgw_threshold(p.kgw.gamma);
-    int32_t g1 = -1, g2 = -1;   // two green tokens under context 42
-    for (int32_t v = 0; v < V && g2 < 0; v++) {
-        if (v != 42 && sm_kgw_is_green(sk, v, thr)) (g1 < 0 ? g1 : g2) = v;
-    }
-    auto run = [&](llama_sampler * s) {
+    auto biased = [&](llama_sampler * s) {   // is the step biased? (green token under the current context)
         std::vector<llama_token_data> cur(V);
         for (int32_t v = 0; v < V; v++) cur[v] = {v, 0.0f, 0.0f};
         llama_token_data_array arr = {cur.data(), cur.size(), -1, false};
         llama_sampler_apply(s, &arr);
-        return cur;
+        for (int32_t v = 0; v < V; v++) if (cur[v].logit != 0.0f) return true;
+        return false;
     };
+    (void) thr;
     llama_sampler * s = stratum_mark_sampler_init(KEY, sizeof KEY, &p);
-    // prompt "g1 42 g1 42": pairs before generation are not recorded
-    for (int32_t t : {g1, 42, g1, 42}) llama_sampler_accept(s, t);
-    auto c0 = run(s);                                   // first generation step
-    CHECK(c0[g1].logit == p.kgw.delta && c0[g2].logit == p.kgw.delta, "prompt pairs must not suppress the bias");
-    llama_sampler_accept(s, g1);                        // generated: (42, g1)
-    llama_sampler_accept(s, 42);                        // generated: (g1, 42)
-    auto c1 = run(s);                                   // context 42 again: model distribution
-    CHECK(c1[g1].logit == 0.0f, "repeated context must not bias the earlier token: %f", c1[g1].logit);
-    CHECK(c1[g2].logit == 0.0f, "repeated context must not bias other tokens either: %f", c1[g2].logit);
-    llama_sampler_accept(s, g2);                        // generated: (42, g2); context g2 is new
-    auto cn = run(s);
-    int32_t gn = -1;                                    // a green token under context g2
-    {
-        uint8_t skn[16];
-        int32_t cx[1] = {g2};
-        sm_kgw_context_key(KEY, sizeof KEY, cx, 1, skn);
-        for (int32_t v = 0; v < V && gn < 0; v++) if (sm_kgw_is_green(skn, v, thr)) gn = v;
-    }
-    CHECK(cn[gn].logit == p.kgw.delta, "a new context is biased");
+    const int32_t span[4] = {11, 12, 13, 14};
+    for (int32_t t : span) llama_sampler_accept(s, t);   // prompt containing the span: does not count
+    CHECK(biased(s), "first generation step must be biased");
+    for (int32_t t : span) { llama_sampler_accept(s, t); CHECK(biased(s), "first pass through the span is biased"); }
+    llama_sampler_accept(s, 11);
+    llama_sampler_accept(s, 12);
+    llama_sampler_accept(s, 13);
+    CHECK(biased(s), "a repeat shorter than loop_ngram keeps the bias");
+    llama_sampler_accept(s, 14);                         // 11 12 13 14 again: verbatim repeat
+    CHECK(!biased(s), "verbatim repeat of loop_ngram tokens must leave the step unbiased");
     stratum_mark_sampler_stats st;
     stratum_mark_sampler_get_stats(s, &st);
-    CHECK(st.n_repeat_unbiased == 1, "n_repeat_unbiased %llu", (unsigned long long) st.n_repeat_unbiased);
-    llama_sampler_accept(s, 42);                        // back to context 42
-    llama_sampler * cl = llama_sampler_clone(s);        // clones carry the history
-    auto c2 = run(cl);
-    CHECK(c2[g1].logit == 0.0f, "clone lost the pair history");
-    llama_sampler_reset(s);                             // new sequence: history cleared
-    llama_sampler_accept(s, 42);
-    auto c3 = run(s);
-    CHECK(c3[g1].logit == p.kgw.delta, "reset must clear the pair history");
+    CHECK(st.n_loop_unbiased == 1, "n_loop_unbiased %llu", (unsigned long long) st.n_loop_unbiased);
+    llama_sampler * cl = llama_sampler_clone(s);         // clones carry the history
+    CHECK(!biased(cl), "clone lost the loop state");
+    llama_sampler_accept(s, 99);                         // the model leaves the loop
+    CHECK(biased(s), "leaving the loop restores the bias");
+    llama_sampler_reset(s);                              // new sequence: history cleared
+    for (int32_t t : span) llama_sampler_accept(s, t);
+    CHECK(biased(s), "reset must clear the history");
+    for (int32_t t : span) llama_sampler_accept(s, t);
+    CHECK(biased(s), "after reset the prompt span must not count");
     llama_sampler_free(cl);
     llama_sampler_free(s);
+
+    p.loop_ngram = 0;                                    // paper behaviour
+    llama_sampler * q = stratum_mark_sampler_init(KEY, sizeof KEY, &p);
+    biased(q);
+    for (int r = 0; r < 3; r++) for (int32_t t : span) llama_sampler_accept(q, t);
+    CHECK(biased(q), "loop_ngram = 0 must always bias");
+    llama_sampler_free(q);
+    p.loop_ngram = SM_LOOP_NGRAM_MAX + 1;
+    CHECK(stratum_mark_sampler_init(KEY, sizeof KEY, &p) == nullptr, "loop_ngram above the maximum must be rejected");
 }
 
 static double softmax_p(const std::vector<llama_token_data> & cur, llama_token id) {
@@ -305,7 +303,7 @@ int main(int argc, char ** argv) {
         test_special_tokens(argv[2]);
     } else {
         test_bias_exact();
-        test_repeat_pairs();
+        test_loop_guard();
         test_disabled_and_clone();
         test_detect_and_null();
     }
