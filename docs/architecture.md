@@ -96,6 +96,19 @@ this directly (`bench/results/report_desktop.md`, z by quantization).
 once. This keeps repetitive text (lists, code) from inflating z in either
 direction.
 
+**Special tokens.** End-of-generation and control tokens (`<|im_end|>`,
+`<|eot_id|>`, chat and tool-call markers) never appear in detected text: the
+detector tokenizes text without parsing special tokens. Biasing them adds no
+signal. It does change behaviour, though: in the 75 % of contexts where the end
+token is red, every green token gains e^δ on it, so the model stops later or
+runs on until the length limit. Since this release (`stratum_mark_sampler_set_vocab`,
+called by the llama-server patch, `sm-generate` and the Android engine), each
+special token is instead multiplied by the factor the bias applied to the mass of
+all other tokens, which keeps its probability exactly as without the watermark.
+This applies to the stop decision and to the decision to start a tool call. Detection is unchanged and
+old keys and reports stay valid; `sm-generate --bias-special` reproduces the
+previous behaviour for comparison.
+
 **Versioning.** Every key, every detection result and every evidence report
 carries `scheme`, `version` and `key_id`. A new scheme (for example a
 distortion-free one) is added as a new `scheme` value next to `kgw`. Existing
@@ -107,6 +120,7 @@ keys and reports stay valid.
 |---|---|
 | Sampler chain | `stratum-mark` is inserted after logit-bias, before top-k/top-p/temp. |
 | Backend (GPU) sampling | The watermark sampler is CPU only. The patch disables backend sampling while a key is set. |
+| Tool calls (lazy grammar) | Marked. A lazy grammar only constrains output after its trigger, so the free text before it is marked as usual (measured through Ollama: z 9.7). |
 | Grammar / JSON mode | The watermark is **off** by default for grammar-constrained output, because forced tokens carry no signal and a δ bias can fight the grammar. `--watermark-grammar` turns it on; JSON was then still detected (z 3.9 at 63 tokens, so longer outputs are needed). |
 | Speculative decoding | Preserved: draft tokens are verified against the target chain, which includes the watermark sampler (tested with `--spec-type draft-simple`, 3/3 detected). |
 | `skip_margin` | Membership is evaluated only for tokens with logit ≥ max − δ − 15. A token below that keeps, even with +δ, a probability below e⁻¹⁵ ≈ 3·10⁻⁷ relative to the top token at temperature 1, so skipping it is statistically irrelevant. It brings the cost to 0.7 ms/token instead of 2.4. |
