@@ -174,6 +174,49 @@ static void test_tokenizer(const char * path) {
     smt_vocab_free(v);
 }
 
+// A (context, token) pair that was already generated is not biased again; prompt pairs do not count.
+static void test_repeat_pairs() {
+    stratum_mark_sampler_params p = stratum_mark_sampler_default_params();
+    p.skip_margin = 0.0f;
+    uint8_t sk[16];
+    int32_t ctx[1] = {42};
+    sm_kgw_context_key(KEY, sizeof KEY, ctx, 1, sk);
+    const uint32_t thr = sm_kgw_threshold(p.kgw.gamma);
+    int32_t g1 = -1, g2 = -1;   // two green tokens under context 42
+    for (int32_t v = 0; v < V && g2 < 0; v++) {
+        if (v != 42 && sm_kgw_is_green(sk, v, thr)) (g1 < 0 ? g1 : g2) = v;
+    }
+    auto run = [&](llama_sampler * s) {
+        std::vector<llama_token_data> cur(V);
+        for (int32_t v = 0; v < V; v++) cur[v] = {v, 0.0f, 0.0f};
+        llama_token_data_array arr = {cur.data(), cur.size(), -1, false};
+        llama_sampler_apply(s, &arr);
+        return cur;
+    };
+    llama_sampler * s = stratum_mark_sampler_init(KEY, sizeof KEY, &p);
+    // prompt "g1 42 g1 42": pairs before generation are not recorded
+    for (int32_t t : {g1, 42, g1, 42}) llama_sampler_accept(s, t);
+    auto c0 = run(s);                                   // first generation step
+    CHECK(c0[g1].logit == p.kgw.delta && c0[g2].logit == p.kgw.delta, "prompt pairs must not suppress the bias");
+    llama_sampler_accept(s, g1);                        // generated: (42, g1)
+    llama_sampler_accept(s, 42);                        // generated: (g1, 42)
+    auto c1 = run(s);                                   // context 42 again
+    CHECK(c1[g1].logit == 0.0f, "repeated pair (42, g1) must not be biased again: %f", c1[g1].logit);
+    CHECK(c1[g2].logit == p.kgw.delta, "new pair (42, g2) keeps its bias");
+    stratum_mark_sampler_stats st;
+    stratum_mark_sampler_get_stats(s, &st);
+    CHECK(st.n_repeat_unbiased == 1, "n_repeat_unbiased %llu", (unsigned long long) st.n_repeat_unbiased);
+    llama_sampler * cl = llama_sampler_clone(s);        // clones carry the history
+    auto c2 = run(cl);
+    CHECK(c2[g1].logit == 0.0f, "clone lost the pair history");
+    llama_sampler_reset(s);                             // new sequence: history cleared
+    llama_sampler_accept(s, 42);
+    auto c3 = run(s);
+    CHECK(c3[g1].logit == p.kgw.delta, "reset must clear the pair history");
+    llama_sampler_free(cl);
+    llama_sampler_free(s);
+}
+
 static double softmax_p(const std::vector<llama_token_data> & cur, llama_token id) {
     float mx = -INFINITY;
     for (const auto & d : cur) mx = std::max(mx, d.logit);
@@ -251,6 +294,7 @@ int main(int argc, char ** argv) {
         test_special_tokens(argv[2]);
     } else {
         test_bias_exact();
+        test_repeat_pairs();
         test_disabled_and_clone();
         test_detect_and_null();
     }

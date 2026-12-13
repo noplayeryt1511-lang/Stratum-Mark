@@ -40,6 +40,7 @@ struct args_t {
     bool  ignore_eos  = false;
     float skip_margin = 15.0f;
     bool bias_special = false;   // old behaviour: special tokens biased like any other (for comparison)
+    bool bias_repeats = false;   // old behaviour: repeated (context, token) pairs biased again
     // overrides of the key file parameters
     double gamma = -1, delta = -1;
     int h = -1;
@@ -49,7 +50,7 @@ static void usage() {
     std::fprintf(stderr,
         "usage: sm-generate -m model.gguf [--key-file k.json] (--prompts p.jsonl | --ppl gen.jsonl)\n"
         "       [-n N] [--seed S] [--temp T] [--top-k K] [--top-p P] [--no-watermark] [--raw]\n"
-        "       [--ignore-eos] [--gamma G] [--delta D] [--h H] [--skip-margin M] [--bias-special] [-t threads]\n"
+        "       [--ignore-eos] [--gamma G] [--delta D] [--h H] [--skip-margin M] [--bias-special] [--bias-repeats] [-t threads]\n"
         "       [-ngl layers] [-c n_ctx] [--out file.jsonl]\n"
         "       [--interleave wm.jsonl plain.jsonl]  both conditions per prompt, alternating order\n"
         "                                            (keeps thermal drift out of the overhead comparison)\n");
@@ -81,6 +82,7 @@ static bool parse(int argc, char ** argv, args_t & a) {
         else if (s == "--ignore-eos") a.ignore_eos = true;
         else if (s == "--skip-margin") a.skip_margin = std::strtof(next(), nullptr);
         else if (s == "--bias-special") a.bias_special = true;
+        else if (s == "--bias-repeats") a.bias_repeats = true;
         else if (s == "--gamma") a.gamma = std::strtod(next(), nullptr);
         else if (s == "--delta") a.delta = std::strtod(next(), nullptr);
         else if (s == "--h") a.h = std::atoi(next());
@@ -197,6 +199,7 @@ static llama_sampler * make_chain(const args_t & a, bool watermark, const key_t_
         stratum_mark_sampler_params p = stratum_mark_sampler_default_params();
         p.kgw = key.params;
         p.skip_margin = a.skip_margin;
+        p.bias_repeats = a.bias_repeats;
         llama_sampler * wm = stratum_mark_sampler_init(key.secret.data(), key.secret.size(), &p);
         if (!wm) throw std::runtime_error("invalid watermark parameters");
         if (!a.bias_special) stratum_mark_sampler_set_vocab(wm, vocab);
@@ -282,7 +285,7 @@ static int run_generate(const args_t & a, llama_model * model, llama_context * c
             o["key_id"] = wm ? key.key_id : "";
             o["params"] = {{"gamma", key.params.gamma}, {"delta", key.params.delta}, {"h", key.params.h},
                            {"temp", a.temp}, {"top_k", a.top_k}, {"top_p", a.top_p}, {"seed", seed},
-                           {"skip_margin", a.skip_margin}, {"bias_special", a.bias_special}};
+                           {"skip_margin", a.skip_margin}, {"bias_special", a.bias_special}, {"bias_repeats", a.bias_repeats}};
             o["timing"] = {{"prompt_ms", t_prompt}, {"gen_ms", t_gen},
                            {"tok_s", gen.empty() ? 0.0 : 1000.0 * gen.size() / t_gen},
                            {"sample_ms", perf.t_sample_ms}, {"n_sample", perf.n_sample}};
@@ -291,7 +294,8 @@ static int run_generate(const args_t & a, llama_model * model, llama_context * c
                 if (stratum_mark_sampler_get_stats(stratum_mark_sampler_find(chain), &st)) {
                     o["sampler"] = {{"n_apply", st.n_apply}, {"n_biased", st.n_biased},
                                     {"n_no_context", st.n_no_context}, {"n_evaluated", st.n_evaluated},
-                                    {"n_candidates", st.n_candidates}};
+                                    {"n_candidates", st.n_candidates},
+                                    {"n_repeat_unbiased", st.n_repeat_unbiased}};
                 }
             }
             o["order"] = order;

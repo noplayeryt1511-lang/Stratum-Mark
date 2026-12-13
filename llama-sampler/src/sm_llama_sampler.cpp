@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -24,7 +25,31 @@ struct sm_sampler_ctx {
     // the watermark, see sm_apply. Empty until stratum_mark_sampler_set_vocab().
     std::vector<uint8_t>         special;
     std::vector<std::pair<size_t, float>> special_seen;   // scratch: (index in cur_p, original logit)
+    // (context, token) pairs already generated in this sequence. The detector counts each pair
+    // once, so biasing a pair again adds no signal; it only rewards repetition loops whose
+    // transitions happen to be green. Recording starts at the first apply(), so prompt
+    // tokens (accepted before generation) do not count.
+    bool                         generating;
+    std::unordered_map<uint64_t, std::vector<int32_t>> seen;
 };
+
+uint64_t ctx_hash(const int32_t * ctx, uint32_t h) {
+    uint64_t x = 0xcbf29ce484222325ULL;   // FNV-1a over the context token ids
+    for (uint32_t i = 0; i < h; i++) {
+        for (int b = 0; b < 4; b++) {
+            x ^= (uint64_t) (((uint32_t) ctx[i] >> (8 * b)) & 0xff);
+            x *= 0x100000001b3ULL;
+        }
+    }
+    return x;
+}
+
+void current_ctx(const sm_sampler_ctx * c, int32_t * ctx) {
+    const uint32_t h = c->params.kgw.h;
+    for (uint32_t i = 0; i < h; i++) {   // chronological order: oldest .. newest
+        ctx[i] = c->ring[(c->ring_pos + i) % h];
+    }
+}
 
 const char * sm_name(const llama_sampler * /*smpl*/) {
     return "stratum-mark";
@@ -33,6 +58,14 @@ const char * sm_name(const llama_sampler * /*smpl*/) {
 void sm_accept(llama_sampler * smpl, llama_token token) {
     auto * c = (sm_sampler_ctx *) smpl->ctx;
     const uint32_t h = c->params.kgw.h;
+    if (c->generating && c->n_accepted >= h && !c->params.bias_repeats) {
+        int32_t ctx[SM_KGW_MAX_H];
+        current_ctx(c, ctx);
+        auto & v = c->seen[ctx_hash(ctx, h)];
+        if (std::find(v.begin(), v.end(), token) == v.end()) {
+            v.push_back(token);
+        }
+    }
     c->ring[c->ring_pos] = token;
     c->ring_pos = (c->ring_pos + 1) % h;
     c->n_accepted++;
@@ -43,6 +76,7 @@ void sm_apply(llama_sampler * smpl, llama_token_data_array * cur_p) {
     const uint32_t h = c->params.kgw.h;
     c->stats.n_apply++;
     c->stats.n_candidates += cur_p->size;
+    c->generating = true;
     if (!c->enabled) {
         c->stats.n_disabled++;
         return;
@@ -51,11 +85,8 @@ void sm_apply(llama_sampler * smpl, llama_token_data_array * cur_p) {
         c->stats.n_no_context++;
         return;
     }
-    // context in chronological order: oldest .. newest
     int32_t ctx[SM_KGW_MAX_H];
-    for (uint32_t i = 0; i < h; i++) {
-        ctx[i] = c->ring[(c->ring_pos + i) % h];
-    }
+    current_ctx(c, ctx);
     uint8_t sk[16];
     sm_kgw_context_key(c->secret.data(), c->secret.size(), ctx, h, sk);
 
@@ -93,6 +124,28 @@ void sm_apply(llama_sampler * smpl, llama_token_data_array * cur_p) {
         sk, c->threshold, c->delta, cutoff, cur_p->data, cur_p->size, sizeof(llama_token_data),
         offsetof(llama_token_data, id), offsetof(llama_token_data, logit));
 
+    // undo the bias for pairs this sequence already produced (see sm_sampler_ctx::seen)
+    const auto it = c->seen.find(ctx_hash(ctx, h));
+    if (it != c->seen.end()) {
+        for (const int32_t tok : it->second) {
+            if (!sm_kgw_is_green(sk, tok, c->threshold)) continue;
+            size_t idx = cur_p->size;
+            if (tok >= 0 && (size_t) tok < cur_p->size && cur_p->data[tok].id == tok) {
+                idx = (size_t) tok;   // usual layout: full vocabulary in id order
+            } else {
+                for (size_t i = 0; i < cur_p->size; i++) {
+                    if (cur_p->data[i].id == tok) { idx = i; break; }
+                }
+            }
+            if (idx == cur_p->size) continue;
+            float & l = cur_p->data[idx].logit;
+            if (l - c->delta >= cutoff) {   // it was biased: original logit was above the cutoff
+                l -= c->delta;
+                c->stats.n_repeat_unbiased++;
+            }
+        }
+    }
+
     if (!c->special_seen.empty() && mass_before > 0.0) {
         double mass_after = 0.0;
         size_t k = 0;   // special_seen is in index order
@@ -123,6 +176,8 @@ void sm_reset(llama_sampler * smpl) {
     c->ring_pos = 0;
     c->n_accepted = 0;
     std::memset(c->ring, 0, sizeof c->ring);
+    c->generating = false;
+    c->seen.clear();
 }
 
 llama_sampler * sm_clone(const llama_sampler * smpl);
@@ -138,6 +193,8 @@ void sm_copy_state(const llama_sampler * src, llama_sampler * dst) {
     d->ring_pos   = s->ring_pos;
     d->n_accepted = s->n_accepted;
     d->enabled    = s->enabled;
+    d->generating = s->generating;
+    d->seen       = s->seen;
 }
 
 llama_sampler_i sm_iface = {
@@ -169,6 +226,7 @@ stratum_mark_sampler_params stratum_mark_sampler_default_params(void) {
     stratum_mark_sampler_params p;
     p.kgw = sm_kgw_default_params();
     p.skip_margin = 15.0f;
+    p.bias_repeats = false;
     return p;
 }
 
@@ -186,6 +244,7 @@ llama_sampler * stratum_mark_sampler_init(const uint8_t * secret, size_t secret_
     c->ring_pos  = 0;
     c->n_accepted = 0;
     c->enabled   = true;
+    c->generating = false;
     std::memset(c->ring, 0, sizeof c->ring);
     std::memset(&c->stats, 0, sizeof c->stats);
     return llama_sampler_init(&sm_iface, c);

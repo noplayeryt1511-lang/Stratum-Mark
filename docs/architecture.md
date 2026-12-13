@@ -96,6 +96,17 @@ this directly (`bench/results/report_desktop.md`, z by quantization).
 once. This keeps repetitive text (lists, code) from inflating z in either
 direction.
 
+The sampler follows the same rule: a pair that the current answer already
+contains is not biased again (`bias_repeats = false`, the default). The repeat
+would not add signal, because the detector does not count it. But the bias would
+reward repetition loops: with h = 1, once a loop's transitions happen to be
+green, every further pass through it gets +δ. A llama-server answer with a tool
+list in the prompt ran into exactly that ("a heat pump, a heat exchanger, a heat
+pump, …" until the length limit). Recording starts with the first generated
+token, so pairs from the prompt keep their bias: an answer that quotes its
+context (RAG) is marked as before. `sm-generate --bias-repeats` restores the
+paper's behaviour for comparison.
+
 **Special tokens.** End-of-generation and control tokens (`<|im_end|>`,
 `<|eot_id|>`, chat and tool-call markers) never appear in detected text: the
 detector tokenizes text without parsing special tokens. Biasing them adds no
