@@ -16,8 +16,8 @@ that gap.
 |---|---|
 | llama.cpp sampler chain (`llama_sampler`) | ✅ available |
 | llama-server (patch + Docker image, OpenAI-compatible API) | ✅ available |
-| Ollama | 🚧 not yet: Ollama samples in its own engine. Until then, serve your Ollama GGUF files with the Stratum Mark llama-server image ([how](#ollama-models)) |
-| Detection CLI, evidence reports | ✅ available |
+| Ollama 0.40 (GGUF models, drop-in Docker image) | ✅ available ([how](#ollama)) |
+| Detection CLI, evidence reports, deployment probe | ✅ available |
 
 > Technical tool, not legal advice.
 
@@ -81,19 +81,26 @@ docker build -f server/Dockerfile -t stratum-mark-server .`, then use `IMG=strat
 Each response reports the watermark in `generation_settings.watermark` (scheme, version, key id,
 parameters, active). Speculative decoding keeps the mark.
 
-### Ollama models
+## Ollama
 
-Ollama stores models as GGUF files. You can serve them with the watermark today:
+Ollama runs every GGUF model through a llama-server subprocess. The `stratum-mark-ollama` image is the
+official `ollama/ollama` image with that llama-server rebuilt from the same sources plus the watermark
+patch. It uses the same port and the same volume, and your models stay where they are.
 
 ```sh
-ollama show --modelfile qwen2.5:1.5b | grep '^FROM'   # FROM /usr/share/ollama/.ollama/models/blobs/sha256-…
-docker run -d --user $(id -u):$(id -g) -p 8080:8080 -v $PWD:/work:ro \
-  -v /usr/share/ollama/.ollama/models/blobs:/blobs:ro \
-  $IMG -m /blobs/sha256-… --watermark-key /work/key.json
+IMG=ghcr.io/noplayeryt1511-lang/stratum-mark-ollama:latest
+docker run --rm --entrypoint stratum-mark -v $PWD:/w $IMG keygen --out /w/key.json --key-id prod-1
+docker run -d --name ollama -p 11434:11434 -v ollama:/root/.ollama \
+  -v $PWD/key.json:/keys/key.json:ro -e LLAMA_ARG_WATERMARK_KEY=/keys/key.json $IMG
+docker exec ollama ollama pull qwen2.5:1.5b
+# ... use Ollama as usual, then:
+docker exec -i ollama stratum-mark detect --key-file /keys/key.json --ollama-model qwen2.5:1.5b --text - < answer.txt
 ```
 
-The Stratum Mark server speaks the OpenAI API, so tools that use Ollama's OpenAI-compatible endpoint can
-point to it instead.
+Measured with Ollama 0.40.22 and `qwen2.5:1.5b` from the Ollama registry: `/api/generate`, streamed
+`/api/chat`, `/v1/chat/completions` and chat with `tools` are all marked (z 5.1–10.2). `format: json` stays
+unmarked unless `LLAMA_ARG_WATERMARK_GRAMMAR=1` is set, and the same image without a key gives z −0.7.
+Details, limits and how to build it: [ollama/README.md](ollama/README.md).
 
 ## Benchmark results
 
@@ -172,8 +179,13 @@ the key, or need documented measurements for their own model and setup, we are p
 
 - **Hosted detection API** (EU-hosted, keys encrypted at rest, texts neither stored nor logged), see `api/`
 - **Compliance evidence** for your model and quantization: measured detection and false-positive rates as
-  a hash-sealed JSON + PDF report, see `evidence/` and the samples
+  a hash-sealed JSON + PDF report, see the samples
   ([de](evidence/examples/beispiel_qwen2.5-1.5b_q4_k_m.pdf), [en](evidence/examples/example_qwen2.5-1.5b_q4_k_m.pdf))
+
+You can produce such a report for your own deployment today. `stratum-mark-evidence probe` sends 24 fixed
+prompts to your llama-server or Ollama endpoint, detects the mark in every answer and writes the report.
+The answers are not stored. With `--min-rate`, the same command works as a monitoring check that fails when
+a deployment stops marking. See [evidence/README.md](evidence/README.md).
 
 → **[stratum-mark landing page & waitlist](https://noplayeryt1511-lang.github.io/Stratum-Mark/)**
 
@@ -191,9 +203,10 @@ pip install -e detector-py -e evidence -e api && pytest detector-py/tests eviden
 | `core/` | KGW in plain C: own SHA-256, HMAC, SipHash; test vectors shared with Python |
 | `llama-sampler/` | `llama_sampler` for the chain API, llama-server patch, `sm-generate` ([README](llama-sampler/README.md)) |
 | `server/` | Docker image: patched llama-server + `stratum-mark` CLI |
+| `ollama/` | Docker image: Ollama with the watermark in its llama-server runner ([README](ollama/README.md)) |
 | `detector-py/` | `stratum-mark` CLI and Python library (bit-identical to the C core) |
 | `api/` | Detection API (FastAPI, XChaCha20-Poly1305 sealed keys, Docker) |
-| `evidence/` | Evidence reports, JSON + PDF |
+| `evidence/` | Evidence reports, JSON + PDF; `probe` for a running deployment ([README](evidence/README.md)) |
 | `bench/` | Benchmark harness, results and plots |
 | `android/` | On-device AAR and demo app (paused) |
 | `docs/` | Architecture, benchmark write-up, landing page (`docs/site/`) |
