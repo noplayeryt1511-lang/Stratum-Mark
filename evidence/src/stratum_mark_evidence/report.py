@@ -117,7 +117,7 @@ def summarize(results: list[dict]) -> dict:
 
 def build_report(key: WatermarkKey, gguf: str, marked: list[str], control: list[str], *, operator: str = "",
                  system: str = "", device: str = "", z_threshold: float = kgw.DEFAULT_Z_THRESHOLD,
-                 notes: str = "") -> dict:
+                 notes: str = "", collection: dict | None = None) -> dict:
     from stratum_mark.tokenizer import GGUFTokenizer
 
     with GGUFTokenizer(gguf) as tok:
@@ -144,6 +144,7 @@ def build_report(key: WatermarkKey, gguf: str, marked: list[str], control: list[
             "marked": summarize(res_m),
             "control": summarize(res_c),
         },
+        "collection": collection or {"source": "files"},
         "per_text": {"marked": [_slim(r) for r in res_m], "control": [_slim(r) for r in res_c]},
         "tool": {**tool_hash(), "python": platform.python_version(), "platform": platform.platform()},
         "notes": notes,

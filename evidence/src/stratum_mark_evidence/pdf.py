@@ -19,7 +19,12 @@ L = {
                rate="Erkennungsrate", ci="95%-KI", zmed="z (Median)", ins="unzureichend<br/>(&lt; 50 Tokens)",
                marked="Markierte Ausgaben", control="Kontrolltexte (unmarkiert)", tool="Werkzeug",
                toolhash="Werkzeug-Hash (SHA-256)", ver="Versionen", rhash="Berichts-Hash (SHA-256)",
-               notes="Anmerkungen", legal="Hinweis", desc=(
+               notes="Anmerkungen", legal="Hinweis", notmeas="nicht gemessen",
+               coll="Erhebung", csrc="Quelle", cfiles="vorhandene Textdateien",
+               cend="Live-Abfrage eines laufenden Systems", cep="Endpunkt (markiert)", cepc="Endpunkt (Kontrolle)",
+               capi="Modellname der API", cprompts="Prompt-Satz", cparams="Abfrage", cwhen="Beginn (UTC)",
+               cprivacy="Die Antworten wurden nur im Arbeitsspeicher ausgewertet und nicht gespeichert.",
+               desc=(
                    "Dieser Bericht hält fest, mit welchem Verfahren und welchen Parametern die Ausgaben des "
                    "genannten Modells markiert werden, und wie zuverlässig die Markierung auf einer Stichprobe "
                    "markierter Ausgaben und unmarkierter Kontrolltexte erkannt wurde. Die Erkennung nutzt nur den "
@@ -33,7 +38,12 @@ L = {
                rate="Detection rate", ci="95% CI", zmed="z (median)", ins="insufficient<br/>(&lt; 50 tokens)",
                marked="Marked outputs", control="Control texts (unmarked)", tool="Tool",
                toolhash="Tool hash (SHA-256)", ver="Versions", rhash="Report hash (SHA-256)", notes="Notes",
-               legal="Notice", desc=(
+               legal="Notice", notmeas="not measured",
+               coll="Collection", csrc="Source", cfiles="existing text files",
+               cend="live queries to a running system", cep="Endpoint (marked)", cepc="Endpoint (control)",
+               capi="API model name", cprompts="Prompt set", cparams="Request", cwhen="Started (UTC)",
+               cprivacy="The answers were evaluated in memory only and not stored.",
+               desc=(
                    "This report records the scheme and parameters used to mark the outputs of the model below "
                    "and how reliably the mark was detected on a sample of marked outputs and unmarked control "
                    "texts. Detection uses only the model's tokenizer and the key; the secret key is not part of "
@@ -88,6 +98,9 @@ def render_pdf(rep: dict, path: str, lang: str = "de") -> None:
     hdr = [Paragraph(t["set_"], th_left)] + [Paragraph(t[k], th) for k in ("n", "rate", "ci", "zmed", "ins")]
     rows = [hdr]
     for label, s in ((t["marked"], d["marked"]), (t["control"], d["control"])):
+        if not s["n_texts"]:
+            rows.append([label, 0, t["notmeas"], "", "", ""])
+            continue
         rows.append([label, s["n_texts"], _pct(s["rate"]), f"{_pct(s['rate_ci95'][0])} - {_pct(s['rate_ci95'][1])}",
                      _num(s["z_median"]), s["n_insufficient"]])
     tb = Table(rows, colWidths=[44 * mm, 14 * mm, 31 * mm, 34 * mm, 21 * mm, 30 * mm])
@@ -95,6 +108,21 @@ def render_pdf(rep: dict, path: str, lang: str = "de") -> None:
                             ("LINEBELOW", (0, 0), (-1, 0), 0.6, colors.black),
                             ("LINEBELOW", (0, 1), (-1, -1), 0.25, colors.HexColor("#dddddd")),
                             ("ALIGN", (1, 0), (-1, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, 0), "BOTTOM")]))
+    c = rep.get("collection") or {}
+    if c.get("source") == "endpoint":
+        mk = c["marked"]
+        temp = "default" if mk.get("temperature") is None else f"temperature {mk['temperature']:g}"
+        crow = [(t["csrc"], t["cend"]), (t["cep"], mk["endpoint"]), (t["capi"], mk["api_model"]),
+                (t["cprompts"], f"{c['prompt_set']}, {mk['n_prompts']} prompts, "
+                                f"<font size=7>SHA-256 {c['prompt_set_sha256'][:16]}...</font>"),
+                (t["cparams"], f"max_tokens {mk['max_tokens']}, {temp}"), (t["cwhen"], mk["started_utc"])]
+        cc = c.get("control")
+        if cc and cc.get("endpoint"):
+            crow.append((t["cepc"], cc["endpoint"]))
+        crow.append(("", t["cprivacy"]))
+        story += [Paragraph(t["coll"], h2), kv(crow)]
+    elif c.get("source") == "files":
+        story += [Paragraph(t["coll"], h2), kv([(t["csrc"], t["cfiles"])])]
     story += [Paragraph(t["res"], h2), tb]
     tool = rep["tool"]
     story += [Paragraph(t["tool"], h2), kv([
