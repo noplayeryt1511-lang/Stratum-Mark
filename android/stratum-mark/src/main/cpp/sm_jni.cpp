@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <algorithm>
 #include <vector>
 
 #define JFN(name) Java_com_stratumsystem_stratummark_NativeBridge_##name
@@ -61,13 +62,20 @@ JNIEXPORT jlong JNICALL JFN(nativeCreate)(JNIEnv *env, jclass, jstring path, jin
 
 JNIEXPORT void JNICALL JFN(nativeFree)(JNIEnv *, jclass, jlong h) { sm_engine_free(E(h)); }
 
-JNIEXPORT jint JNICALL JFN(nativeSetKey)(JNIEnv *env, jclass, jlong h, jbyteArray secret,
-                                         jdouble gamma, jdouble delta, jint ctxWidth) {
+// scheme: 0 = kgw (gamma, delta, h), 1 = gumbel (alpha, h)
+JNIEXPORT jint JNICALL JFN(nativeSetKey)(JNIEnv *env, jclass, jlong h, jbyteArray secret, jint scheme,
+                                         jdouble gamma, jdouble delta, jdouble alpha, jint ctxWidth) {
     const jsize n = env->GetArrayLength(secret);
     std::vector<uint8_t> s((size_t) n);
     env->GetByteArrayRegion(secret, 0, n, reinterpret_cast<jbyte *>(s.data()));
-    sm_kgw_params p{gamma, delta, (uint32_t) ctxWidth};
-    const int rc = sm_engine_set_key(E(h), s.data(), s.size(), &p);
+    int rc;
+    if (scheme == 1) {
+        sm_gumbel_params p{alpha, (uint32_t) ctxWidth};
+        rc = sm_engine_set_key_gumbel(E(h), s.data(), s.size(), &p);
+    } else {
+        sm_kgw_params p{gamma, delta, (uint32_t) ctxWidth};
+        rc = sm_engine_set_key(E(h), s.data(), s.size(), &p);
+    }
     std::fill(s.begin(), s.end(), 0);
     return rc;
 }
@@ -123,18 +131,31 @@ JNIEXPORT jintArray JNICALL JFN(nativeTokenize)(JNIEnv *env, jclass, jlong h, jb
     return a;
 }
 
-// [n_tokens, n_scored, n_green, z, p_value]
-JNIEXPORT jdoubleArray JNICALL JFN(nativeScore)(JNIEnv *env, jclass, jbyteArray secret, jdouble gamma,
-                                                jdouble delta, jint ctxWidth, jintArray tokens) {
+// [n_tokens, n_scored, n_green, z, p_value]; gumbel: n_green = tokens with score > 1 (share 1/e unmarked)
+JNIEXPORT jdoubleArray JNICALL JFN(nativeScore)(JNIEnv *env, jclass, jbyteArray secret, jint scheme, jdouble gamma,
+                                                jdouble delta, jdouble alpha, jint ctxWidth, jintArray tokens) {
     const jsize ns = env->GetArrayLength(secret);
     std::vector<uint8_t> s((size_t) ns);
     env->GetByteArrayRegion(secret, 0, ns, reinterpret_cast<jbyte *>(s.data()));
     const jsize nt = env->GetArrayLength(tokens);
     std::vector<int32_t> t((size_t) nt);
     env->GetIntArrayRegion(tokens, 0, nt, reinterpret_cast<jint *>(t.data()));
-    sm_kgw_params p{gamma, delta, (uint32_t) ctxWidth};
     sm_score sc{};
-    const int rc = sm_kgw_score(s.data(), s.size(), &p, t.data(), t.size(), &sc);
+    int rc;
+    if (scheme == 1) {
+        sm_gumbel_params p{alpha, (uint32_t) ctxWidth};
+        sm_gumbel_score gs{};
+        std::vector<double> per(t.size());
+        rc = sm_gumbel_score_weighted(s.data(), s.size(), &p, t.data(), nullptr, t.size(), &gs, per.data());
+        sc.n_tokens = gs.n_tokens;
+        sc.n_scored = gs.n_scored;
+        sc.n_green = (uint32_t) std::count_if(per.begin(), per.end(), [](double v) { return v > 1.0; });
+        sc.z = gs.z;
+        sc.p_value = gs.p_value;
+    } else {
+        sm_kgw_params p{gamma, delta, (uint32_t) ctxWidth};
+        rc = sm_kgw_score(s.data(), s.size(), &p, t.data(), t.size(), &sc);
+    }
     std::fill(s.begin(), s.end(), 0);
     if (rc != 0) {
         env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"), "invalid parameters");

@@ -38,6 +38,7 @@ add_library(stratummark SHARED
     arpl_isa_detect.c
     ${STRATUM_MARK_ROOT}/core/src/sm_crypto.c
     ${STRATUM_MARK_ROOT}/core/src/sm_kgw.c
+    ${STRATUM_MARK_ROOT}/core/src/sm_gumbel.c
     ${STRATUM_MARK_ROOT}/llama-sampler/src/sm_llama_sampler.cpp
 )
 target_include_directories(stratummark PRIVATE

@@ -29,6 +29,8 @@ struct sm_engine {
     int                n_ctx = 0;
     std::vector<uint8_t> secret;
     sm_kgw_params      kp{};
+    bool               gumbel = false;
+    sm_gumbel_params   gmp{};
     sm_gen_params      gp{};
     llama_pos          pos = 0;
     int                n_gen = 0;
@@ -178,6 +180,16 @@ int sm_engine_set_key(sm_engine *e, const uint8_t *secret, size_t len, const sm_
     wipe(e->secret);
     e->secret.assign(secret, secret + len);
     e->kp = *p;
+    e->gumbel = false;
+    return 0;
+}
+
+int sm_engine_set_key_gumbel(sm_engine *e, const uint8_t *secret, size_t len, const sm_gumbel_params *p) {
+    if (!e || !secret || len < 16 || sm_gumbel_params_validate(p) != 0) return -1;
+    wipe(e->secret);
+    e->secret.assign(secret, secret + len);
+    e->gmp = *p;
+    e->gumbel = true;
     return 0;
 }
 
@@ -235,7 +247,7 @@ int sm_engine_start(sm_engine *e, const char *prompt, const sm_gen_params *gp) {
     auto cp = llama_sampler_chain_default_params();
     cp.no_perf = false;
     e->chain = llama_sampler_chain_init(cp);
-    if (!e->secret.empty()) {
+    if (!e->secret.empty() && !e->gumbel) {
         stratum_mark_sampler_params wp = stratum_mark_sampler_default_params();
         wp.kgw = e->kp;
         llama_sampler *wm = stratum_mark_sampler_init(e->secret.data(), e->secret.size(), &wp);
@@ -250,7 +262,17 @@ int sm_engine_start(sm_engine *e, const char *prompt, const sm_gen_params *gp) {
         llama_sampler_chain_add(e->chain, llama_sampler_init_top_k(e->gp.top_k));
         llama_sampler_chain_add(e->chain, llama_sampler_init_top_p(e->gp.top_p, 1));
         llama_sampler_chain_add(e->chain, llama_sampler_init_temp(e->gp.temp));
-        llama_sampler_chain_add(e->chain, llama_sampler_init_dist(e->gp.seed));
+        if (!e->secret.empty() && e->gumbel) {
+            stratum_mark_gumbel_sampler_params wp = stratum_mark_gumbel_sampler_default_params();
+            wp.gumbel = e->gmp;
+            wp.seed = e->gp.seed;
+            llama_sampler *wm = stratum_mark_gumbel_sampler_init(e->secret.data(), e->secret.size(), &wp);
+            if (!wm) return -2;
+            llama_sampler_chain_add(e->chain, wm);   // selects the token, in place of dist
+            e->stats.watermarked = true;
+        } else {
+            llama_sampler_chain_add(e->chain, llama_sampler_init_dist(e->gp.seed));
+        }
     }
 
     const std::string full = e->gp.chat ? apply_chat(e->model, prompt) : std::string(prompt);

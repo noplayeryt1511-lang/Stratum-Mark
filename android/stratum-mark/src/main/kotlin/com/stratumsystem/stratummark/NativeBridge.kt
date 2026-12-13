@@ -10,7 +10,9 @@ internal object NativeBridge {
     @JvmStatic external fun nativeDeviceInfo(): String
     @JvmStatic external fun nativeCreate(modelPath: String, threads: Int, nCtx: Int): Long
     @JvmStatic external fun nativeFree(handle: Long)
-    @JvmStatic external fun nativeSetKey(handle: Long, secret: ByteArray, gamma: Double, delta: Double, h: Int): Int
+    @JvmStatic external fun nativeSetKey(
+        handle: Long, secret: ByteArray, scheme: Int, gamma: Double, delta: Double, alpha: Double, h: Int,
+    ): Int
     @JvmStatic external fun nativeClearKey(handle: Long)
     @JvmStatic external fun nativeStart(
         handle: Long, prompt: ByteArray, maxTokens: Int, temp: Float, topK: Int, topP: Float, seed: Int, chat: Boolean,
@@ -18,5 +20,7 @@ internal object NativeBridge {
     @JvmStatic external fun nativeNext(handle: Long): ByteArray?
     @JvmStatic external fun nativeStats(handle: Long): String
     @JvmStatic external fun nativeTokenize(handle: Long, text: ByteArray): IntArray
-    @JvmStatic external fun nativeScore(secret: ByteArray, gamma: Double, delta: Double, h: Int, tokens: IntArray): DoubleArray
+    @JvmStatic external fun nativeScore(
+        secret: ByteArray, scheme: Int, gamma: Double, delta: Double, alpha: Double, h: Int, tokens: IntArray,
+    ): DoubleArray
 }

@@ -39,10 +39,10 @@ class KeyVault internal constructor(context: Context) {
     }
 
     /** Creates a new random key on the device. */
-    fun generate(keyId: String? = null, params: KgwParams = KgwParams()): KeyInfo {
+    fun generate(keyId: String? = null, params: MarkParams = GumbelParams()): KeyInfo {
         val secret = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val id = keyId ?: ("smk_" + ByteArray(8).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) })
-        val info = KeyInfo(id, WatermarkKey.SCHEME, WatermarkKey.VERSION, params,
+        val info = KeyInfo(id, params.scheme, WatermarkKey.VERSION, params,
             WatermarkKey.fingerprint(secret), Instant.now().toString())
         store(WatermarkKey(info, secret))
         secret.fill(0)
@@ -89,7 +89,7 @@ class KeyVault internal constructor(context: Context) {
         val ct = c.doFinal(k.secret)
         val o = JSONObject()
             .put("key_id", k.info.keyId).put("scheme", k.info.scheme).put("version", k.info.version)
-            .put("params", JSONObject().put("gamma", k.info.params.gamma).put("delta", k.info.params.delta).put("h", k.info.params.h))
+            .put("params", k.info.params.toJson())
             .put("fingerprint", k.info.fingerprint).put("created", k.info.created)
             .put("iv", c.iv.joinToString("") { "%02x".format(it) })
             .put("ciphertext", ct.joinToString("") { "%02x".format(it) })
@@ -99,7 +99,7 @@ class KeyVault internal constructor(context: Context) {
     private fun infoFrom(o: JSONObject): KeyInfo {
         val p = o.getJSONObject("params")
         return KeyInfo(o.getString("key_id"), o.getString("scheme"), o.getInt("version"),
-            KgwParams(p.getDouble("gamma"), p.getDouble("delta"), p.getInt("h")),
+            MarkParams.fromJson(o.getString("scheme"), p),
             o.getString("fingerprint"), o.optString("created"))
     }
 

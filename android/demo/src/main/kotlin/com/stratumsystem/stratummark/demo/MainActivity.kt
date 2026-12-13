@@ -39,6 +39,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.stratumsystem.stratummark.GumbelParams
+import com.stratumsystem.stratummark.KgwParams
 import com.stratumsystem.stratummark.Verdict
 
 class MainActivity : ComponentActivity() {
@@ -100,7 +102,12 @@ fun DemoScreen(vm: DemoViewModel = viewModel()) {
                 }
             }
             s.keys.firstOrNull { it.keyId == s.selectedKey }?.let {
-                Text("kgw v${it.version} · γ=${it.params.gamma} δ=${it.params.delta} h=${it.params.h} · fp ${it.fingerprint}",
+                val pr = it.params
+                val desc = when (pr) {
+                    is GumbelParams -> "α=${pr.alpha} h=${pr.h}"
+                    is KgwParams -> "γ=${pr.gamma} δ=${pr.delta} h=${pr.h}"
+                }
+                Text("${it.scheme} v${it.version} · $desc · fp ${it.fingerprint}",
                     style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -130,7 +137,7 @@ fun DemoScreen(vm: DemoViewModel = viewModel()) {
                 Text(label, style = MaterialTheme.typography.titleMedium)
                 Text(r.message, style = MaterialTheme.typography.bodySmall)
                 Text("z = ${"%.2f".format(r.zScore)} (threshold ${r.zThreshold}) · p = ${"%.2e".format(r.pValue)} · " +
-                    "${r.nGreen}/${r.nScored} green · FPR ≤ ${"%.1e".format(r.falsePositiveRate)}",
+                    (if (r.scheme == "kgw") "${r.nGreen}/${r.nScored} green · " else "${r.nScored} scored · ") + "FPR ≤ ${"%.1e".format(r.falsePositiveRate)}",
                     style = MaterialTheme.typography.bodySmall)
             }
         }

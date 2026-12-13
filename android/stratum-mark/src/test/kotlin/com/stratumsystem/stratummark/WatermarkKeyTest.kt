@@ -16,9 +16,21 @@ class WatermarkKeyTest {
         assertEquals(32, k.secret.size)
     }
 
+    @Test fun parsesGumbelKeyFile() {
+        val g = json.replace("\"kgw\"", "\"gumbel\"").replace("SECRET", "00".repeat(32))
+            .replace("{\"gamma\":0.25,\"delta\":2.0,\"h\":1}", "{\"alpha\":0.1,\"h\":3}")
+        val k = WatermarkKey.fromJson(g)
+        assertEquals("gumbel", k.info.scheme)
+        assertEquals(GumbelParams(0.1, 3), k.info.params)
+    }
+
     @Test fun rejectsOtherSchemes() {
         assertThrows(IllegalArgumentException::class.java) {
-            WatermarkKey.fromJson(json.replace("\"kgw\"", "\"gumbel\"").replace("SECRET", "00".repeat(32)))
+            WatermarkKey.fromJson(json.replace("\"kgw\"", "\"unigram\"").replace("SECRET", "00".repeat(32)))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WatermarkKey.fromJson(json.replace("\"kgw\"", "\"gumbel\"").replace("SECRET", "00".repeat(32))
+                .replace("{\"gamma\":0.25,\"delta\":2.0,\"h\":1}", "{\"alpha\":0.9}"))
         }
     }
 

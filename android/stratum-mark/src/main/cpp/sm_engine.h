@@ -1,5 +1,5 @@
 /*
- * Stratum Mark on-device engine: llama.cpp generation with the KGW watermark sampler.
+ * Stratum Mark on-device engine: llama.cpp generation with the watermark sampler (gumbel or KGW).
  * One sm_engine must only be used from one thread at a time (the Kotlin side serializes calls).
  * Structure, UTF-8 buffering and device detection come from ARPLApp (arpl_engine.*), rewritten
  * for the current llama.cpp batch API (llama_batch_ext / llama_process).
@@ -53,6 +53,8 @@ void       sm_engine_free(sm_engine *e);
 
 /* Key material is copied into the engine and wiped on clear/free. 0 on success. */
 int  sm_engine_set_key(sm_engine *e, const uint8_t *secret, size_t len, const sm_kgw_params *p);
+/* Gumbel key: distortion-free; greedy decoding (temp <= 0) stays unmarked. */
+int  sm_engine_set_key_gumbel(sm_engine *e, const uint8_t *secret, size_t len, const sm_gumbel_params *p);
 void sm_engine_clear_key(sm_engine *e);
 
 sm_gen_params sm_gen_default_params(void);

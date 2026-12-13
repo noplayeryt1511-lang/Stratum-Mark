@@ -126,7 +126,8 @@ class StratumMark(context: Context) : Closeable {
 
     private fun score(keyId: String, tokens: IntArray, zThreshold: Double, nKeys: Int): DetectionResult =
         keys.withSecret(keyId) { info, secret ->
-            val r = NativeBridge.nativeScore(secret, info.params.gamma, info.params.delta, info.params.h, tokens)
+            val q = info.params
+            val r = NativeBridge.nativeScore(secret, q.nativeCode(), q.gammaOr(), q.deltaOr(), q.alphaOr(), q.h, tokens)
             val nScored = r[1].toInt()
             DetectionResult(
                 keyId = info.keyId, scheme = info.scheme, version = info.version,
@@ -140,7 +141,8 @@ class StratumMark(context: Context) : Closeable {
     private fun prepare(h: Long, prompt: String, keyId: String?, o: GenerationOptions): Int {
         if (keyId != null) {
             keys.withSecret(keyId) { info, secret ->
-                check(NativeBridge.nativeSetKey(h, secret, info.params.gamma, info.params.delta, info.params.h) == 0) {
+                val q = info.params
+                check(NativeBridge.nativeSetKey(h, secret, q.nativeCode(), q.gammaOr(), q.deltaOr(), q.alphaOr(), q.h) == 0) {
                     "invalid key $keyId"
                 }
             }
