@@ -45,7 +45,7 @@ RUN B=ollama/build/llama-server-cpu && S=/src/stratum-mark \
  && ls -la /out
 
 FROM ollama/ollama:${OLLAMA_VERSION}
-RUN apt-get update && apt-get install -y --no-install-recommends python3 \
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-reportlab \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/llama-server /out/libllama-server-impl.so /usr/lib/ollama/
 COPY --from=build /out/libllama-common.so.* /tmp/sm/
@@ -54,9 +54,11 @@ RUN set -e; f=$(ls /tmp/sm/); test -e "/usr/lib/ollama/$f" \
  || { echo "libllama-common $f does not match the image; check OLLAMA_VERSION" >&2; exit 1; }; \
     mv /tmp/sm/"$f" /usr/lib/ollama/ && rm -rf /tmp/sm
 COPY detector-py/src/stratum_mark /usr/local/lib/python3.12/dist-packages/stratum_mark
-RUN printf '#!/usr/bin/python3\nimport sys\nfrom stratum_mark.cli import main\nsys.exit(main())\n' \
-      > /usr/local/bin/stratum-mark && chmod +x /usr/local/bin/stratum-mark \
- && find /usr/local/lib/python3.12/dist-packages/stratum_mark -name __pycache__ -prune -exec rm -rf {} +
+COPY evidence/src/stratum_mark_evidence /usr/local/lib/python3.12/dist-packages/stratum_mark_evidence
+RUN for c in stratum-mark:stratum_mark stratum-mark-evidence:stratum_mark_evidence; do \
+      printf '#!/usr/bin/python3\nimport sys\nfrom %s.cli import main\nsys.exit(main())\n' "${c#*:}" \
+        > "/usr/local/bin/${c%%:*}" && chmod +x "/usr/local/bin/${c%%:*}"; done \
+ && find /usr/local/lib/python3.12/dist-packages -name __pycache__ -prune -exec rm -rf {} +
 ENV STRATUM_MARK_LLAMA_LIB=/usr/lib/ollama/libstratum_mark_llama.so
 LABEL org.opencontainers.image.title="stratum-mark-ollama" \
       org.opencontainers.image.description="Ollama with the Stratum Mark KGW text watermark in its llama-server runner"

@@ -33,7 +33,8 @@ RUN S=/src/stratum-mark && I="-I$S/core/include -I$S/llama-sampler/include -Illa
  && g++ -shared -o build/bin/libstratum_mark_llama.so *.o -Lbuild/bin -lllama -Wl,-rpath,'$ORIGIN' \
  && mkdir -p /out && cp -P build/bin/llama-server build/bin/*.so* /out/
 COPY detector-py detector-py
-RUN pip wheel --no-deps -w /wheels ./detector-py
+COPY evidence evidence
+RUN pip wheel --no-deps -w /wheels ./detector-py ./evidence
 
 FROM python:3.12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 curl \
