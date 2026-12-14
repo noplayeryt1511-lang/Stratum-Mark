@@ -29,8 +29,8 @@ models in four quantizations each.
 Over 2,500 unmarked outputs (all models, quants, lengths), the bench key flagged **none**.
 
 To estimate the tail better, every unmarked text was also scored with 100 random keys. At 128 tokens
-and above, that gave 9 hits out of 147,600 tests: **6·10⁻⁵** (95 % CI about 3–12·10⁻⁵). The theoretical
-value at z ≥ 4 is 3.2·10⁻⁵. The null distribution of z is centred (mean −0.07 … 0.06, sd 0.98 … 1.03 per
+and above, that gave 12 hits out of 147,600 tests: **8·10⁻⁵** (95 % CI about 4–14·10⁻⁵). The theoretical
+value at z ≥ 4 is 3.2·10⁻⁵. The null distribution of z is centred (mean −0.04 … 0.06, sd 0.96 … 1.03 per
 cell). The small excess in the far tail comes from the normal approximation at short lengths. An exact
 binomial test (the Python detector already reports it) closes that gap.
 
@@ -41,7 +41,7 @@ binomial test (the Python detector already reports it) closes that gap.
 | 64 | 44–59 % | 34–50 % | 9–19 % | 0–3 % |
 | 128 | 78–91 % | 66–84 % | 38–47 % | 6–9 % |
 | 256 | 91–97 % | 91–97 % | 69–81 % | 22–34 % |
-| 512 | 93–100 % | 96–100 % | 84–94 % | 59–78 % |
+| 512 | 93–100 % | 96–100 % | 84–94 % | 59–77 % |
 
 (range over the four quantizations; n = 32 per cell, fewer at 512 for Qwen-0.5B, which often stops
 earlier)
@@ -90,8 +90,8 @@ over all models:
 
 | tokens | no edits | 10 % | 25 % | 50 % |
 |---|---|---|---|---|
-| 256 | 72 % | 62 % | 37 % | 2 % |
-| 512 | 87 % | 78 % | 54 % | 6 % |
+| 256 | 72 % | 61 % | 36 % | 2 % |
+| 512 | 87 % | 77 % | 54 % | 7 % |
 
 Light editing (typo fixes, a changed sentence) leaves the mark detectable. Rewriting half the text
 removes it. This is the known profile of KGW. Paraphrasing by another model was not part of this run
@@ -99,12 +99,14 @@ and would score lower still.
 
 ![robustness](../bench/results/robustness_desktop.png)
 
-## 5. Cost: under 4 % speed, a measurable but moderate quality shift
+## 5. Cost: about 1–5 % speed, a measurable but moderate quality shift
 
-**Speed.** The sampler adds 0.3–0.55 ms per token, on top of the 0.1–0.2 ms that sampling costs
-anyway. Relative to the time per token that is **0.4–3.6 %**: largest for the fastest model
+**Speed.** The sampler adds 0.56–1.07 ms per token, on top of the 0.1–0.23 ms that sampling costs
+anyway. Relative to the time per token that is **0.8–5.1 %**: largest for the fastest model
 (Qwen-0.5B Q4_0 at 70 tok/s), negligible for F16. The trick is `skip_margin`: green membership is
 evaluated only for tokens that can still win after the bias (on average 0.15 % of the vocabulary for Gemma, up to 4 % for Llama).
+These figures are for the final sampler, which also keeps end and control tokens at their original
+probability; the first version without that protection added 0.3–0.55 ms.
 
 **Quality.** Median perplexity of the first 256 tokens, judged by an independent oracle
 (Qwen2.5-1.5B-Instruct Q8_0):

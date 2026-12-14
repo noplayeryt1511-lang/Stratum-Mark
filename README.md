@@ -148,17 +148,19 @@ detector sees it. All numbers are measured.
 |---|---|---|---|---|
 | detected at 128 tokens | 78–91 % | 66–84 % | 38–47 % | 6–9 % |
 | detected at 256 tokens | 91–97 % | 91–97 % | 69–81 % | 22–34 % (δ 3: 15/16) |
-| detected at 512 tokens | 93–100 % | 96–100 % | 84–94 % | 59–78 % |
+| detected at 512 tokens | 93–100 % | 96–100 % | 84–94 % | 59–77 % |
 | median z at 256 tokens, range over quants | 7.9–8.3 | 7.2–8.2 | 4.5–5.3 | 2.9–3.5 |
-| extra time per token | 1.1–3.6 % | 0.4–1.2 % | 0.6–1.2 % | 0.9–2.9 % |
+| extra time per token | 1.9–5.1 % | 0.8–2.5 % | 1.3–1.9 % | 1.7–4.9 % |
 
-Ranges are over Q4_0, Q4_K_M, Q8_0 and F16 (Gemma: BF16).
+Ranges are over Q4_0, Q4_K_M, Q8_0 and F16 (Gemma: BF16). Measured with the final sampler (end and
+control tokens protected); extra time is the sampling time the watermark adds, 0.56–1.07 ms per token.
 
 - **False positives:** 0 of 2,500 unmarked outputs flagged with the right key. With 100 random keys per
-  text: 9 of 147,600 tests at ≥ 128 tokens (6·10⁻⁵; theory 3.2·10⁻⁵).
+  text: 12 of 147,600 tests at ≥ 128 tokens (8·10⁻⁵; theory 3.2·10⁻⁵, the normal approximation is
+  slightly optimistic in the far tail).
 - **Quantization does not matter.** The green list depends only on the key and the token ids. Q4_0 and
   F16 give the same z within the spread between prompts.
-- **Robustness (512 tokens, all models):** 87 % detected unedited, 78 % with 10 %, 54 % with 25 % and 6 %
+- **Robustness (512 tokens, all models):** 87 % detected unedited, 77 % with 10 %, 54 % with 25 % and 7 %
   with 50 % of tokens replaced.
 - **δ depends on the model.** Confident models such as Gemma-3-1B need δ ≈ 3
   ([delta sweep](bench/results/raw/desktop-sweeps/gemma-3-1b-it-Q4_0-delta/README.md)).
