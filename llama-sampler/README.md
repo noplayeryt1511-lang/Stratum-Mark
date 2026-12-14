@@ -90,7 +90,8 @@ cmake --build build --target llama-server
   (`common_sampler_sample_and_accept_n` and `_rejection`), every token is either sampled from the
   watermarked target chain or accepted against its distribution. `accept()` runs before the next position
   is sampled, so the context is always correct. The draft model samples without a watermark, which lowers
-  acceptance slightly. Marking the draft as well is a possible optimisation.
+  acceptance slightly. Marking the draft as well is a possible optimisation. With a gumbel key: 3/3 answers detected (z 5.7–7.6),
+  draft acceptance 41–55 % (Qwen2.5-1.5B target, Qwen2.5-0.5B draft).
 
 For upstream: the patch touches only `common/` and `tools/server/server-task.cpp`. The sampler itself
 is a separate translation unit with no dependencies (core C + 1 C++ file). For an upstream PR you would

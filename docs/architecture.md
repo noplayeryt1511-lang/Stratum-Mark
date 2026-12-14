@@ -221,7 +221,7 @@ reports and Android SDK handle both.
 | Backend (GPU) sampling | The watermark sampler is CPU only. The patch disables backend sampling while a key is set. |
 | Tool calls (lazy grammar) | Marked. A lazy grammar only constrains output after its trigger, so the free text before it is marked as usual (measured through Ollama: z 9.7). |
 | Grammar / JSON mode | The watermark is **off** by default for grammar-constrained output, because forced tokens carry no signal and a δ bias can fight the grammar. `--watermark-grammar` turns it on; JSON was then still detected (z 3.9 at 63 tokens, so longer outputs are needed). |
-| Speculative decoding | Preserved: draft tokens are verified against the target chain, which includes the watermark sampler (tested with `--spec-type draft-simple`, 3/3 detected). |
+| Speculative decoding | Preserved: draft tokens are verified against the target chain, which includes the watermark sampler (tested with `--spec-type draft-simple`: KGW 3/3 detected; Gumbel 3/3, z 5.7–7.6, draft acceptance 41–55 %, Qwen2.5-1.5B with Qwen2.5-0.5B as draft). |
 | `skip_margin` | Membership is evaluated only for tokens with logit ≥ max − δ − 15. A token below that keeps, even with +δ, a probability below e⁻¹⁵ ≈ 3·10⁻⁷ relative to the top token at temperature 1, so skipping it is statistically irrelevant. It brings the cost to 0.7 ms/token instead of 2.4. |
 
 ## Threat model (short)
