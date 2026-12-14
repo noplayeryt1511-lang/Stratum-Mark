@@ -122,8 +122,12 @@ p-value stays exact. Median z at 256 tokens (Qwen2.5-1.5B): 6.4 unweighted,
 
 **Limits.** Greedy decoding, mirostat and adaptive-p do not end in `dist`; with
 those samplers the output stays unmarked and the patch logs a warning.
-Gumbel needs some entropy: below about 128 tokens of low-temperature text,
-detection drops faster than for KGW (see `bench/results/schemes_desktop.md`).
+Unweighted, Gumbel detects somewhat less than KGW at the same length; weighted,
+more (`bench/results/schemes_desktop.md`). Gumbel is clearly less robust to
+edits: with 25 % of the tokens replaced, 11–14 of 116 texts are still detected,
+against 62 of 113 for KGW. Each replaced token breaks h + 1 = 4 scored pairs,
+and the per-token signal is smaller than KGW's δ-bias signal. h = 2 did not fix
+this and cost clean detection ([h sweep](../bench/results/raw/desktop-schemes/h-sweep.md)).
 Quantization behaves as for KGW: u depends on the key and the token ids only.
 
 ## Scheme: KGW v1

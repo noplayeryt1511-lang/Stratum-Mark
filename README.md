@@ -46,7 +46,7 @@ curl -s localhost:8080/v1/chat/completions -H 'content-type: application/json' \
   -d '{"messages":[{"role":"user","content":"Explain how a heat pump works, in about 300 words."}]}' \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["choices"][0]["message"]["content"])' > answer.txt
 
-# 5. Detect
+# 5. Detect (--weighted also reads the model's probabilities: higher z, a few seconds longer)
 $RUN $IMG stratum-mark detect --key-file /work/key.json --model-gguf /work/model.gguf --text /work/answer.txt
 ```
 
@@ -54,17 +54,22 @@ Output of exactly these steps (Qwen2.5-1.5B-Instruct Q4_K_M, CPU):
 
 ```
 verdict:          WATERMARKED
-                  Watermark detected: the green-token rate is far above chance for this key.
-z-score:          7.573  (threshold 4)
-p-value:          1.827e-14  (exact binomial 7.027e-13)
+                  Watermark detected: the token scores are far above chance for this key.
+z-score:          7.971  (threshold 4)
+p-value:          7.889e-16
 false-pos. rate:  3.167e-05 at z >= 4
-tokens:           498 total, 321 scored, 139 green (43.3%, expected 25% without watermark)
-key:              demo (kgw v1, gamma=0.25, delta=2.0, h=1)
+tokens:           476 total, 434 scored, unweighted
+key:              demo (gumbel v1, alpha=0.1, h=3)
 ```
 
-Without the key, or for text that was not generated with it, the verdict is `NOT_WATERMARKED` (same
-prompt from a server without the key: z = 0.8). Below 50 scored tokens it is `INSUFFICIENT`. Streaming
-responses are marked the same way (z = 9.1 on a streamed story).
+With `--weighted` the same answer gives z = 11.3. Without the key, or for text that was not generated
+with it, the verdict is `NOT_WATERMARKED` (same prompt from a server without the key: z = 0.9, weighted
+−0.7). Below 50 scored tokens it is `INSUFFICIENT`. Streaming responses are marked the same way.
+
+The watermark does not change what the model writes on average: each token is still drawn with the
+model's own probability, only the randomness comes from the key. One consequence: `temperature: 0`
+(greedy) and mirostat leave no randomness to key, so those answers stay unmarked; the server logs a
+warning. If you need them marked, use `keygen --scheme kgw` (see [schemes](#two-schemes)).
 
 The image is not published yet? Build it yourself (about 15 minutes):
 `git clone --recursive https://github.com/noplayeryt1511-lang/Stratum-Mark && cd Stratum-Mark &&
@@ -106,6 +111,34 @@ Details, limits and how to build it: [ollama/README.md](ollama/README.md).
 
 ## Benchmark results
 
+### Two schemes
+
+New keys use **Gumbel** (distortion-free). **KGW**, the earlier default, stays fully supported. Measured
+on the same 32 prompts, 4 models (Q4_K_M), up to 512 tokens, temperature 0.7, top-k 40, top-p 0.95,
+threshold z ≥ 4 ([tables](bench/results/schemes_desktop.md) · [raw data](bench/results/raw/desktop-schemes)):
+
+| summed over 4 models | KGW (δ 2) | Gumbel, key only | Gumbel, `--weighted` |
+|---|---|---|---|
+| detected at 128 tokens | 68/128 | 57/128 | **78/128** |
+| detected at 256 tokens | 93/128 | 83/128 | **110/128** |
+| detected at 512 tokens | 99/113 | 98/116 | **112/116** |
+| 10 % / 25 % of tokens replaced (512) | **86 / 62 of 113** | 67 / 14 of 116 | 75 / 11 of 116 |
+| perplexity vs. unmarked (oracle Qwen2.5-1.5B) | +0.03 to +0.94 | −0.16 to +0.04 (noise) | same text |
+| sampling time per token | 0.68–1.14 ms | 0.12–0.24 ms (= unmarked) | same text |
+| false positives, unmarked text | 0/128, 0/12,800 random keys | 0/128, 0/12,800 | 0/128, 2/12,800 |
+
+- **Gumbel does not change the text distribution**, so there is no quality cost and nothing to tune per
+  model (KGW needs δ ≈ 3 for confident models such as Gemma). Weighted detection beats KGW on every model.
+- **KGW is more robust to edits.** With a quarter of the tokens replaced, KGW still finds about half of
+  the texts, Gumbel almost none. Choose KGW if edited text matters more than text quality.
+- The 2 weighted hits among 12,800 random-key tests are chance: 96,000 further tests gave 1 hit at
+  z ≥ 4 where 3 were expected. Context length h = 3 was chosen by measurement
+  ([h sweep](bench/results/raw/desktop-schemes/h-sweep.md)).
+- Design and sources (Aaronson's Gumbel-max, dual keys as in Meta's TextSeal, saddlepoint p-value,
+  derived token weights): [docs/architecture.md](docs/architecture.md#scheme-gumbel-v1-default).
+
+### KGW across quantizations
+
 Desktop (4-core x86, CPU only); 4 models × 4 quantizations; 32 prompts, up to 512 tokens; temperature 0.7,
 top-k 40, top-p 0.95; γ 0.25, δ 2, h 1, threshold z ≥ 4. Detection runs on re-tokenized text, as a real
 detector sees it. All numbers are measured.
@@ -141,16 +174,21 @@ Ranges are over Q4_0, Q4_K_M, Q8_0 and F16 (Gemma: BF16).
 
 ## How it works
 
-Stratum Mark implements **KGW** (Kirchenbauer et al., *A Watermark for Large Language Models*, ICML 2023),
-written from the paper:
+Two schemes, both written from their papers. **Gumbel** (default):
 
-1. At every position, an HMAC of the secret key and the previous token id seeds a pseudo-random split of
-   the vocabulary: a fraction γ = 25 % of tokens is "green".
-2. During generation, a `llama_sampler` adds δ = 2 to the logits of green tokens, before top-k / top-p /
-   temperature. The text reads normally but contains more green tokens than chance.
-3. For detection, the text is re-tokenized with the model's vocabulary (the weights are not needed), the
-   green tokens are counted, and a z-test gives the verdict: z ≥ 4 means watermarked, which corresponds to a
-   false-positive rate of 3.2·10⁻⁵.
+1. At every position, an HMAC of the secret key and the previous 3 token ids gives every token v a
+   pseudo-random number u(v) between 0 and 1.
+2. The last sampler in the chain picks the token with the largest log(u(v)) / p(v), where p is the
+   distribution left after top-k / top-p / temperature. Over keys, this picks each token with exactly its
+   probability p(v), so the text is distributed as without a watermark. In 10 % of steps a second key is
+   used, and a context that repeats is marked at most twice, so answers stay varied.
+3. For detection, the text is re-tokenized and the u of each chosen token is looked up: watermarked text
+   has suspiciously large values. The sum is turned into an exact-tail p-value and z; z ≥ 4 means
+   watermarked (false-positive rate 3.2·10⁻⁵). `--weighted` counts uncertain tokens more, using the model.
+
+**KGW** (Kirchenbauer et al., *A Watermark for Large Language Models*, ICML 2023) marks a pseudo-random
+γ = 25 % "green" share of the vocabulary at every position, adds δ = 2 to their logits, and counts green
+tokens with a z-test. It changes the text slightly and survives edits better; `keygen --scheme kgw`.
 
 Every key, result and report carries `scheme`, `version` and `key_id`, so further schemes can be added
 without breaking old evidence. Details, deviations from the paper and the threat model:
@@ -158,7 +196,7 @@ without breaking old evidence. Details, deviations from the paper and the threat
 
 ```mermaid
 flowchart LR
-    key["key.json<br/>(secret, γ, δ, h)"] --> srv["llama-server<br/>+ stratum-mark sampler"]
+    key["key.json<br/>(secret, scheme, params)"] --> srv["llama-server<br/>+ stratum-mark sampler"]
     srv -->|watermarked text| user["users / apps"]
     user -->|any text| det["stratum-mark detect<br/>CLI or API"]
     key --> det
@@ -169,8 +207,10 @@ flowchart LR
 
 - **Short texts.** Below 50 scored tokens the detector answers `INSUFFICIENT` instead of guessing. Reliable
   detection needs a few hundred tokens (see the table above).
-- **Paraphrasing.** Light edits keep the mark. Rewriting by another model, or replacing half of the tokens,
-  removes it. KGW is not built to survive deliberate removal.
+- **Paraphrasing.** Light edits keep the mark. Rewriting by another model removes it, and so does replacing
+  half of the tokens (KGW) or a quarter of them (Gumbel). Neither scheme is built to survive deliberate removal.
+- **Greedy decoding.** Gumbel keys cannot mark `temperature: 0` or mirostat output (it stays unmarked, with a
+  warning). KGW keys can.
 - **Low-entropy output.** Code, tables, JSON and very confident models leave little room to steer, so the
   mark gets weaker there. Grammar-constrained output is unmarked by default.
 - **Key custody.** Whoever holds the key can detect and also forge. Keep keys with the operator.
@@ -207,7 +247,7 @@ pip install -e detector-py -e evidence -e api && pytest detector-py/tests eviden
 
 | Directory | Contents |
 |---|---|
-| `core/` | KGW in plain C: own SHA-256, HMAC, SipHash; test vectors shared with Python |
+| `core/` | Gumbel and KGW in plain C: own SHA-256, HMAC, SipHash; test vectors shared with Python |
 | `llama-sampler/` | `llama_sampler` for the chain API, llama-server patch, `sm-generate` ([README](llama-sampler/README.md)) |
 | `server/` | Docker image: patched llama-server + `stratum-mark` CLI |
 | `ollama/` | Docker image: Ollama with the watermark in its llama-server runner ([README](ollama/README.md)) |
