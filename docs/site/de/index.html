@@ -43,11 +43,11 @@
 
       <div class="sample" id="sample"
            data-locale="de" data-prompt="Prompt:"
-           data-green="Tokens auf der grünen Liste" data-share="grüner Anteil, 25 % erwartet" data-z="z-Wert, Schwelle 4"
-           data-yes="Markiert." data-yes-note="Weit mehr grüne Tokens, als der Zufall für diesen Schlüssel zulässt."
-           data-no="Nicht markiert." data-no-note="Gleicher Prompt, ohne Schlüssel erzeugt: grüne Tokens nur in Zufallshöhe.">
+           data-high="Tokens mit hohem Schlüsselwert" data-share="hoher Anteil, 12 % erwartet" data-z="z-Wert, Schwelle 4"
+           data-yes="Markiert." data-yes-note="Weit mehr Tokens mit hohem Wert, als der Zufall für diesen Schlüssel zulässt."
+           data-no="Nicht markiert." data-no-note="Gleicher Prompt, ohne Schlüssel erzeugt: hohe Werte nur in Zufallshöhe.">
         <div class="bar">
-          <span>Echte Ausgabe von Qwen2.5-1.5B (Q4_K_M), erste 125 Tokens. Hervorgehoben: Tokens auf der grünen Liste des Schlüssels.</span>
+          <span>Echte Ausgabe von Qwen2.5-1.5B (Q4_K_M), erste 125 Tokens. Hervorgehoben: Tokens mit hohem Schlüsselwert (≥ 2). Median-z aller 32 Prompts bei dieser Länge: 4,5.</span>
           <span class="seg" role="group" aria-label="Beispiel anzeigen">
             <button type="button" data-show="wm" aria-pressed="true">Mit Schlüssel</button>
             <button type="button" data-show="plain" aria-pressed="false">Ohne Schlüssel</button>
@@ -63,27 +63,29 @@
 
   <section class="band deep" id="results">
     <div class="in">
-      <h2>Kein Fehlalarm in 2.500 unmarkierten Texten, und eine Erkennung, der die Quantisierung egal ist.</h2>
+      <h2>Der Text liest sich genau wie ohne Wasserzeichen, und die Erkennung findet ihn trotzdem.</h2>
       <div class="figs">
-        <div><b>0 / 2.500</b><span>unmarkierte Ausgaben mit dem richtigen Schlüssel als markiert erkannt, über alle Modelle, Quantisierungen und Längen</span></div>
-        <div><b>Q4_0 = F16</b><span>gleich starke Erkennung bei jeder Quantisierung: Median z 7,2 bis 8,2 bei Qwen2.5-1.5B</span></div>
-        <div><b>unter 4 %</b><span>Mehrzeit pro Token, 0,4 bis 3,6 % über alle 16 Paare aus Modell und Quantisierung</span></div>
+        <div><b>±0</b><span>Änderung der Perplexität: Jedes Token wird mit der Wahrscheinlichkeit des Modells gezogen, nur der Zufall kommt aus dem Schlüssel</span></div>
+        <div><b>0 / 128</b><span>unmarkierte Antworten mit dem richtigen Schlüssel als markiert erkannt, über vier Modelle; Fehlalarmrate 3·10⁻⁵ per Konstruktion</span></div>
+        <div><b>0,1 ms</b><span>pro Token, so viel wie Sampling ohne Wasserzeichen. Die Quantisierung beeinflusst die Erkennung nicht.</span></div>
       </div>
 
       <h3>Anteil erkannter markierter Antworten bei 256 Tokens</h3>
-      <p class="small">Spanne über Q4_0, Q4_K_M, Q8_0 und F16, je 32 Prompts. Erkannt wird auf neu tokenisiertem Text.</p>
+      <p class="small">32 Prompts je Modell, Q4_K_M. Unteres Ende: Erkennung nur mit dem Schlüssel. Oberes Ende: gewichtet
+        mit den Wahrscheinlichkeiten des Modells (<code>--weighted</code>). Erkannt wird auf neu tokenisiertem Text.</p>
       <div class="rows">
-        <div class="row"><span>Qwen2.5-0.5B</span><div class="track"><div class="rng" style="left:91%;width:6%"></div></div><span class="v">91–97 %</span></div>
-        <div class="row"><span>Qwen2.5-1.5B</span><div class="track"><div class="rng" style="left:91%;width:6%"></div></div><span class="v">91–97 %</span></div>
-        <div class="row"><span>Llama-3.2-1B</span><div class="track"><div class="rng" style="left:69%;width:12%"></div></div><span class="v">69–81 %</span></div>
-        <div class="row"><span>Gemma-3-1B <small>δ 2</small></span><div class="track"><div class="rng alt" style="left:22%;width:12%"></div></div><span class="v">22–34 %</span></div>
-        <div class="row"><span>Gemma-3-1B <small>δ 3</small></span><div class="track"><div class="rng" style="left:92.75%;width:2%"></div></div><span class="v">15 / 16</span></div>
+        <div class="row"><span>Qwen2.5-0.5B</span><div class="track"><div class="rng" style="left:96.9%;width:3.1%"></div></div><span class="v">97–100 %</span></div>
+        <div class="row"><span>Qwen2.5-1.5B</span><div class="track"><div class="rng" style="left:98%;width:2%"></div></div><span class="v">100 %</span></div>
+        <div class="row"><span>Llama-3.2-1B</span><div class="track"><div class="rng" style="left:43.75%;width:43.75%"></div></div><span class="v">44–88 %</span></div>
+        <div class="row"><span>Gemma-3-1B</span><div class="track"><div class="rng" style="left:18.75%;width:37.5%"></div></div><span class="v">19–56 %</span></div>
       </div>
       <div class="axis"><div></div><div><span>0 %</span><span>50 %</span><span>100 %</span></div><div></div></div>
-      <p class="cap small">Sehr selbstsichere Modelle wie Gemma-3-1B lassen wenig Spielraum und brauchen einen stärkeren Bias (δ 3, eine
-        Quantisierung, 16 Prompts). Bei 512 Tokens werden 87 % aller markierten Antworten erkannt, und 78 %, nachdem
-        10 % ihrer Tokens ersetzt wurden. Desktop-Benchmark, nur CPU. Tabellen und Rohdaten:
-        <a href="https://github.com/noplayeryt1511-lang/Stratum-Mark/blob/HEAD/docs/benchmark-desktop.md">Benchmark-Bericht</a> (Englisch).</p>
+      <p class="cap small">Sehr selbstsichere Modelle wie Gemma-3-1B lassen wenig Zufall, der das Zeichen tragen kann, und
+        brauchen längere Antworten: Bei 512 Tokens werden gewichtet 112 von 116 markierten Antworten der vier Modelle
+        erkannt. Werden Texte bearbeitet, ist ein KGW-Schlüssel die bessere Wahl (<code>keygen --scheme kgw</code>): Er
+        verändert den Text leicht, findet aber nach dem Ersetzen eines Viertels der Tokens noch etwa die Hälfte der
+        Antworten, der Standard nur wenige. Desktop-Benchmark, nur CPU. Tabellen und Rohdaten:
+        <a href="https://github.com/noplayeryt1511-lang/Stratum-Mark/blob/HEAD/bench/results/schemes_desktop.md">Verfahrensvergleich</a> (Englisch).</p>
     </div>
   </section>
 
@@ -95,7 +97,7 @@
           <li>Das Wasserzeichen entsteht im Sampler von llama.cpp. Kein Text verlässt Ihren Server, um markiert zu werden.</li>
           <li>OpenAI-kompatible API, Streaming und spekulatives Decoding funktionieren wie bisher.</li>
           <li>Ollama 0.40: ein Image zum direkten Austausch, mit gleichem Port, Volume und Modellen.</li>
-          <li>Die Erkennung braucht den Schlüssel und das Vokabular des Modells, nicht die Gewichte.</li>
+          <li>Die Erkennung braucht den Schlüssel und das Vokabular des Modells. Mit den Gewichten wird sie stärker.</li>
           <li>Nachweisberichte als JSON und PDF mit Modell, Quantisierung, Schlüssel-ID, Parametern und gemessenen Raten,
             mit einem Befehl gegen Ihr laufendes System.</li>
         </ul>
@@ -113,8 +115,9 @@
   --model-gguf model.gguf --text answer.txt</b>
 
 verdict:   WATERMARKED
-z-score:   7.573  (threshold 4)
-tokens:    498 total, 321 scored, 139 green (43.3%)</pre>
+z-score:   7.971  (threshold 4)
+tokens:    476 total, 434 scored
+key:       demo (gumbel v1, alpha=0.1, h=3)</pre>
     </div>
   </section>
 
@@ -125,9 +128,10 @@ tokens:    498 total, 321 scored, 139 green (43.3%)</pre>
         <div><h3>Kurze Antworten</h3><p>Unter 50 bewerteten Tokens sagt die Erkennung „nicht aussagekräftig“, statt zu
           raten. Verlässlich wird es ab einigen hundert Tokens.</p></div>
         <div><h3>Umformulieren</h3><p>Leichte Bearbeitung übersteht das Zeichen. Eine Umformulierung durch ein anderes
-          Modell oder das Ersetzen der Hälfte der Tokens entfernt es.</p></div>
-        <div><h3>Strukturierte Ausgaben</h3><p>Antworten, die in JSON oder ein Schema gezwungen werden, bleiben
-          standardmäßig unmarkiert: Erzwungene Tokens tragen kaum Signal. Ein Schalter markiert sie trotzdem.</p></div>
+          Modell entfernt es, ebenso das Ersetzen eines Viertels der Tokens (mit KGW-Schlüssel: der Hälfte).</p></div>
+        <div><h3>Erzwungene Ausgaben</h3><p>Antworten, die in JSON oder ein Schema gezwungen werden, bleiben
+          standardmäßig unmarkiert: Erzwungene Tokens tragen kaum Signal. Greedy-Decoding (Temperatur 0) lässt keinen
+          Zufall zum Markieren; dafür einen KGW-Schlüssel nehmen.</p></div>
         <div><h3>Rechtliche Bewertung</h3><p>Art. 50 Abs. 2 verlangt eine Kennzeichnung, soweit technisch möglich.
           Stratum Mark misst und dokumentiert; ob ein Einsatz die Pflicht erfüllt, ist eine Rechtsfrage.</p></div>
       </div>

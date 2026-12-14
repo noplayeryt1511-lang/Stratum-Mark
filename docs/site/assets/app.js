@@ -1,4 +1,4 @@
-// Renders the real benchmark sample (assets/sample.js) with green-list tokens highlighted.
+// Renders the real benchmark sample (assets/sample.js) with high-scoring tokens highlighted.
 // Labels come from data-* attributes on #sample, so the same script serves every language.
 {
   const box = document.getElementById("sample");
@@ -25,9 +25,9 @@
           text.appendChild(document.createTextNode(piece));
         }
       }
-      const share = (100 * d.green) / d.scored;
+      const share = (100 * d.high) / d.scored;
       const cells = [
-        [d.green + " / " + d.scored, t.green],
+        [d.high + " / " + d.scored, t.high],
         [fmt(share, 0) + " %", t.share],
         [(d.z < 0 ? "−" : "") + fmt(Math.abs(d.z), 1), t.z],
       ];
